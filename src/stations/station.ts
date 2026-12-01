@@ -1,4 +1,5 @@
-// One station = plinth + control panel (slider or battery switch) + model.
+// One station = a model standing on the ground + a small control sign beside it
+// (slider or battery switch, display and name plate).
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -6,9 +7,9 @@ import type { GridState } from '../sim/grid';
 import { STATIONS, type ConsumerId, type StationId } from '../sim/stations';
 import { fmt, t } from '../i18n/sv';
 import { contactShadow } from '../scene/world';
-import { facingCentre, PLINTH, type Placement } from '../scene/layout';
+import { facingOutward, type Placement } from '../scene/layout';
 import { MAT } from '../scene/materials';
-import { buildBase, buildSlider, drawReadout, type Interactable } from './base';
+import { buildBase, buildSlider, drawReadout, MODEL_OFFSET_Z, MODEL_SCALE, SIGN_POS, type Interactable } from './base';
 import { MODEL_BUILDERS } from './models';
 
 export interface StationView {
@@ -16,6 +17,8 @@ export interface StationView {
   group: THREE.Group;
   /** Where the energy line attaches, in world space (on the ground). */
   anchor: THREE.Vector3;
+  /** Circles the player cannot walk into (world space). */
+  obstacles: { x: number; z: number; r: number }[];
   /** Meshes the crosshair can hit. */
   interactables: THREE.Object3D[];
   /** Convert a hit on the track to a set point in MW (sliders only). */
@@ -29,19 +32,35 @@ export function buildStation(p: Placement, groundY: number): StationView {
   const name = t.stations[p.id];
   const base = buildBase(name);
   const model = MODEL_BUILDERS[p.id]();
-  base.group.add(model.group);
 
   const group = new THREE.Group();
-  group.add(base.group);
-  const shadow = contactShadow(PLINTH.w + 1.2, PLINTH.d + 1.2, 0.5);
-  shadow.position.y = 0.015;
+  // The model stands on the ground, a bit toward the tower.
+  model.group.scale.setScalar(MODEL_SCALE);
+  model.group.position.z = MODEL_OFFSET_Z;
+  group.add(model.group);
+  const modelCentreZ = MODEL_OFFSET_Z - 0.19 * MODEL_SCALE; // middle of the model's footprint
+  const shadow = contactShadow(3.6, 2.2, 0.45);
+  shadow.position.set(0, 0.015, modelCentreZ);
   group.add(shadow);
-  group.position.set(p.x, groundY, p.z);
-  group.rotation.y = facingCentre(p);
-  group.updateMatrixWorld(true);
-  const anchor = base.group.localToWorld(base.anchorLocal.clone());
+  // The control sign stands beside it, on the outer side.
+  base.group.position.set(SIGN_POS.x, 0, SIGN_POS.z);
+  group.add(base.group);
+  const signShadow = contactShadow(1.6, 0.8, 0.35);
+  signShadow.position.set(SIGN_POS.x, 0.015, SIGN_POS.z);
+  group.add(signShadow);
 
-  if (p.id === 'battery') return batteryStation(p.id, group, base, model, anchor);
+  group.position.set(p.x, groundY, p.z);
+  group.rotation.y = facingOutward(p);
+  group.updateMatrixWorld(true);
+  const world = (x: number, z: number) => group.localToWorld(new THREE.Vector3(x, 0, z));
+  // Energy lines attach at the model's back edge, facing the tower.
+  const anchor = world(0, MODEL_OFFSET_Z - 0.6 * MODEL_SCALE - 0.25);
+  const obstacles = [
+    ...[-0.8, 0.8].map((x) => { const w = world(x, modelCentreZ); return { x: w.x, z: w.z, r: 0.85 }; }),
+    ...[-0.45, 0.45].map((x) => { const w = world(SIGN_POS.x + x, SIGN_POS.z - 0.02); return { x: w.x, z: w.z, r: 0.12 }; }),
+  ];
+
+  if (p.id === 'battery') return batteryStation(p.id, group, base, model, anchor, obstacles);
 
   const slider = buildSlider(base, p.id);
   const id = p.id as Exclude<StationId, 'battery'>;
@@ -52,6 +71,7 @@ export function buildStation(p: Placement, groundY: number): StationView {
     id: p.id,
     group,
     anchor,
+    obstacles,
     interactables: [slider.handle, slider.track],
     mwFromHit: (pt) => Math.round(slider.fracFromWorld(pt) * spec.maxMW * 2) / 2,
     setHover: (on) => (hover = on),
@@ -72,13 +92,14 @@ export function buildStation(p: Placement, groundY: number): StationView {
 function batteryStation(
   id: StationId, group: THREE.Group, base: ReturnType<typeof buildBase>,
   model: ReturnType<(typeof MODEL_BUILDERS)['battery']>, anchor: THREE.Vector3,
+  obstacles: StationView['obstacles'],
 ): StationView {
   // A connect/disconnect toggle on the panel (no slider).
-  const plate = new THREE.Mesh(new RoundedBoxGeometry(0.34, 0.02, 0.2, 2, 0.008), MAT.track);
-  plate.position.set(-0.45, 0.02, 0);
+  const plate = new THREE.Mesh(new RoundedBoxGeometry(0.3, 0.02, 0.2, 2, 0.008), MAT.track);
+  plate.position.set(-0.3, 0.025, 0);
   base.panel.add(plate);
   const leverPivot = new THREE.Group();
-  leverPivot.position.set(-0.45, 0.03, 0);
+  leverPivot.position.set(-0.3, 0.04, 0);
   base.panel.add(leverPivot);
   const leverMat = MAT.red.clone();
   leverMat.emissive = new THREE.Color('#ff7a5a');
@@ -90,7 +111,7 @@ function batteryStation(
   plate.userData.interact = { stationId: id, role: 'switch' } satisfies Interactable;
   const lamp = new THREE.MeshBasicMaterial({ color: '#552222', toneMapped: false });
   const lampMesh = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 8), lamp);
-  lampMesh.position.set(-0.17, 0.03, 0);
+  lampMesh.position.set(-0.04, 0.04, 0);
   base.panel.add(lampMesh);
   let hover = false;
 
@@ -98,6 +119,7 @@ function batteryStation(
     id,
     group,
     anchor,
+    obstacles,
     interactables: [lever, plate],
     setHover: (on) => (hover = on),
     update: (s, dt, time) => {

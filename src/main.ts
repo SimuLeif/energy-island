@@ -10,7 +10,7 @@ import { MissionTracker } from './missions/tracker';
 import { buildWorld, heightAt } from './scene/world';
 import { PLACEMENTS, PLAYER_START } from './scene/layout';
 import { buildStation, type StationView } from './stations/station';
-import type { Interactable } from './stations/base';
+import { SIGN_POS, type Interactable } from './stations/base';
 import { buildGridPanel } from './gridpanel/gridpanel';
 import { buildFlows } from './scene/flows';
 import { Player } from './scene/player';
@@ -52,7 +52,7 @@ const interactables: THREE.Object3D[] = [...stations.values()].flatMap((s) => s.
 
 // ------------------------------------------------------------------ player
 const player = new Player(camera, renderer.domElement, [
-  ...PLACEMENTS.map((p) => ({ x: p.x, z: p.z, r: 1.0 })),
+  ...[...stations.values()].flatMap((s) => s.obstacles),
   { x: 0, z: 0, r: gridPanel.radius },
 ]);
 player.place(PLAYER_START.x, PLAYER_START.z, PLAYER_START.yaw);
@@ -135,8 +135,8 @@ renderer.domElement.addEventListener('mousedown', (e) => {
   if (e.button !== 0 || !hovered) return;
   const { info, view: sv, point } = hovered;
   if (info.role === 'switch') {
-    // Mission 1: the battery stays disconnected.
-    message = { text: t.help.batteryLocked, until: performance.now() + 2500 };
+    grid.battery.connected = !grid.battery.connected;
+    message = { text: grid.battery.connected ? t.help.batteryOn : t.help.batteryOff, until: performance.now() + 3500 };
     return;
   }
   const id = sv.id as Exclude<StationId, 'battery'>;
@@ -243,5 +243,13 @@ requestAnimationFrame(frame);
   get grid() { return grid; },
   get tracker() { return tracker; },
   setSetpoint: (id: Exclude<StationId, 'battery'>, mw: number) => setSetpoint(grid, id, mw),
+  setBattery: (on: boolean) => { grid.battery.connected = on; },
   teleport: (x: number, z: number, yaw: number, pitch = -0.12) => { player.place(x, z, yaw); player.pitch = pitch; },
+  /** Stand in front of a station's control sign, looking in toward the tower. */
+  standAt: (id: StationId, back = 0.7, pitch = -0.35) => {
+    const sv = stations.get(id)!;
+    const p = sv.group.localToWorld(new THREE.Vector3(SIGN_POS.x, 0, SIGN_POS.z + back));
+    player.place(p.x, p.z, sv.group.rotation.y);
+    player.pitch = pitch;
+  },
 };

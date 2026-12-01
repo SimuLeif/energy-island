@@ -11,6 +11,8 @@
 //    between production and demand: too little production -> frequency falls,
 //    too much -> it rises. Damping pulls it back toward 50 Hz.
 //  - Voltage follows the same mismatch with a small first-order lag.
+//  - The battery, when connected, works as an automatic buffer: it discharges
+//    to cover a shortage and charges from a surplus (max 20 MW, 0-40 MWh).
 
 import {
   BATTERY_CAPACITY_MWH,
@@ -52,6 +54,8 @@ export const DEFAULT_SETTINGS: GridSettings = {
 
 export interface BatteryState {
   connected: boolean;
+  /** 'auto' = balances the grid by itself; 'manual' = follows setpointMW. */
+  mode: 'auto' | 'manual';
   /** Stored energy in MWh (0..40). */
   socMWh: number;
   /** Requested power: + discharges into the grid, - charges. */
@@ -74,6 +78,10 @@ export interface GridState {
   /** Requested but not delivered, MW. */
   undelivered: Record<ConsumerId, number>;
   battery: BatteryState;
+  /** Production from the power stations only (no battery), MW. */
+  stationProductionMW: number;
+  /** Station production minus consumer demand, ignoring the battery, MW. */
+  stationMismatchMW: number;
   /** Total production into the grid (incl. battery discharge), MW. */
   productionMW: number;
   /** Total demand (incl. battery charging), MW. */
@@ -97,7 +105,9 @@ export function createGrid(init?: Partial<{ battery: Partial<BatteryState> }>): 
     demand: zeroConsumers(),
     delivered: zeroConsumers(),
     undelivered: zeroConsumers(),
-    battery: { connected: false, socMWh: 20, setpointMW: 0, powerMW: 0, ...init?.battery },
+    battery: { connected: false, mode: 'auto', socMWh: 20, setpointMW: 0, powerMW: 0, ...init?.battery },
+    stationProductionMW: 0,
+    stationMismatchMW: 0,
     productionMW: 0,
     demandMW: 0,
     deliveredMW: 0,
@@ -155,12 +165,16 @@ export function step(state: GridState, dt: number, settings: GridSettings = DEFA
     demand += state.demand[id];
   }
 
+  state.stationProductionMW = production;
+  state.stationMismatchMW = production - demand;
+
   // Battery: + discharge adds production, - charge adds demand.
   const b = state.battery;
   b.powerMW = 0;
   if (b.connected) {
     const max = STATIONS.battery.maxMW;
-    let p = clamp(b.setpointMW, -max, max);
+    const wanted = b.mode === 'auto' ? demand - production : b.setpointMW;
+    let p = clamp(wanted, -max, max);
     const hours = (dt * settings.timeScale) / 3600;
     if (p > 0) p = Math.min(p, b.socMWh / Math.max(hours, 1e-9));
     if (p < 0) p = Math.max(p, -(BATTERY_CAPACITY_MWH - b.socMWh) / Math.max(hours, 1e-9));

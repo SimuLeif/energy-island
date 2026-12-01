@@ -1,4 +1,4 @@
-// The central grid panel: a free-standing three-sided sign with the same
+// The central grid panel: a free-standing four-sided sign with the same
 // instruments on every side, so it can be read from anywhere in the park.
 // Analog needles point straight up at 50 Hz and 230 V.
 
@@ -10,7 +10,9 @@ import { MAT } from '../scene/materials';
 import { contactShadow } from '../scene/world';
 
 const FACE_W = 1.5, FACE_H = 0.95, FACE_Y = 1.45;
-const SIDES = 3;
+const SIDES = 4;
+// Faces point diagonally (45°, 135°, ...), so each side faces two of the eight stations.
+const FACE_OFFSET = Math.PI / SIDES;
 
 export interface GridPanel {
   group: THREE.Group;
@@ -32,11 +34,11 @@ export function buildGridPanel(groundY: number): GridPanel {
   tex.anisotropy = 8;
   const faceMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.7, emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: 0.12 });
 
-  // distance from centre to the middle of each face of a triangle
+  // distance from centre to the middle of each face
   const apothem = FACE_W / (2 * Math.tan(Math.PI / SIDES)) + 0.04;
 
   for (let i = 0; i < SIDES; i++) {
-    const a = (i / SIDES) * Math.PI * 2 + Math.PI; // first face looks south toward the entrance
+    const a = (i / SIDES) * Math.PI * 2 + FACE_OFFSET + Math.PI;
     const side = new THREE.Group();
     side.rotation.y = a;
     group.add(side);
@@ -57,14 +59,16 @@ export function buildGridPanel(groundY: number): GridPanel {
     fr(frameT, FACE_H, -FACE_W / 2 - frameT / 2, FACE_Y);
     fr(frameT, FACE_H, FACE_W / 2 + frameT / 2, FACE_Y);
   }
-  // triangular body behind the faces
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(apothem * 2 - 0.08, apothem * 2 - 0.08, FACE_H + 0.1, 3, 1), MAT.woodDark);
-  body.rotation.y = Math.PI;
+  // body behind the faces (a prism whose flat sides line up with the faces)
+  const corner = (inner: number) => inner / Math.cos(Math.PI / SIDES);
+  const prismTurn = FACE_OFFSET - Math.PI / SIDES; // CylinderGeometry already has faces between its vertices
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(corner(apothem - 0.04), corner(apothem - 0.04), FACE_H + 0.1, SIDES, 1), MAT.woodDark);
+  body.rotation.y = prismTurn;
   body.position.y = FACE_Y;
   group.add(body);
   // roof cap
-  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.05, apothem * 2 + 0.12, 0.28, 3, 1), MAT.roofGray);
-  cap.rotation.y = Math.PI;
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.05, corner(apothem + 0.1), 0.3, SIDES, 1), MAT.roofGray);
+  cap.rotation.y = prismTurn;
   cap.position.y = FACE_Y + FACE_H / 2 + 0.22;
   cap.castShadow = true;
   group.add(cap);

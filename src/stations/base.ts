@@ -1,32 +1,38 @@
-// Shared parts of every station: the plinth (base), the sloped control panel
-// on its front edge, the slider and the MW display.
+// Shared parts of every station: the small control sign (a sloped panel on two
+// posts) with the slider and the MW display, plus the name plate.
 //
-// Local coordinates: the front (with the controls) faces +Z, toward the grid
-// panel. The model sits on the plinth top, behind the control panel.
-// Real Blender models can later replace the model part without changing this.
+// The model stands directly on the ground. The sign stands beside it on the
+// outer side, facing outward (+Z), so the player looks in toward the grid
+// panel ("control tower") while using it. Blender models can later replace
+// the model without changing any of this.
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { MAT } from '../scene/materials';
-import { PLINTH } from '../scene/layout';
 
 export const PANEL = {
-  width: 1.66,
+  width: 1.24,
   depth: 0.34,
-  tilt: 0.5, // radians, tilted toward the player
+  tilt: 0.7, // radians, tilted toward the player
+  height: 1.0, // centre height above the ground
 };
 /** Slider track along the panel's local X. */
-export const TRACK = { x0: -0.74, x1: 0.2 };
+export const TRACK = { x0: -0.55, x1: 0.1 };
 
-/** Usable area on top of the plinth for the model (local X/Z ranges). */
-export const MODEL_AREA = { x0: -0.85, x1: 0.85, z0: -0.6, z1: 0.22, y: PLINTH.h };
+/** Models are built at table-model size and scaled up to stand on the ground. */
+export const MODEL_SCALE = 1.8;
+/** Model area in model units (before scaling); y is the ground. */
+export const MODEL_AREA = { x0: -0.85, x1: 0.85, z0: -0.6, z1: 0.22, y: 0 };
+/** Where the model sits and where the sign stands, in station-local metres. */
+export const MODEL_OFFSET_Z = -0.3;
+export const SIGN_POS = { x: 0.95, z: 0.75 };
 
 export interface Interactable {
   stationId: string;
   role: 'handle' | 'track' | 'switch';
 }
 
-function rounded(w: number, h: number, d: number, r = 0.03, mat: THREE.Material = MAT.plinth) {
+function rounded(w: number, h: number, d: number, r = 0.03, mat: THREE.Material = MAT.offWhite) {
   const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, r), mat);
   m.castShadow = true;
   m.receiveShadow = true;
@@ -58,85 +64,70 @@ export class CanvasDisplay {
 }
 
 export interface Base {
+  /** The control sign (posts, panel, name plate). */
   group: THREE.Group;
   /** Group that holds the panel parts; its local X runs along the slider. */
   panel: THREE.Group;
   display: CanvasDisplay;
-  /** World-space-ready local point where energy lines attach (front centre, on the ground). */
-  anchorLocal: THREE.Vector3;
 }
 
 export function buildBase(name: string): Base {
   const group = new THREE.Group();
-  const { w, d, h } = PLINTH;
+  const panelBottom = PANEL.height - Math.sin(PANEL.tilt) * PANEL.depth / 2;
 
-  // Plinth with a slightly darker foot.
-  const foot = rounded(w + 0.08, 0.08, d + 0.08, 0.03, MAT.plinthDark);
-  foot.position.y = 0.04;
-  const body = rounded(w, h - 0.06, d, 0.05);
-  body.position.y = 0.06 + (h - 0.06) / 2;
-  group.add(foot, body);
+  // Two posts with small concrete feet.
+  for (const x of [-0.45, 0.45]) {
+    const post = rounded(0.07, panelBottom, 0.07, 0.015, MAT.darkSteel);
+    post.position.set(x, panelBottom / 2, -0.02);
+    const foot = rounded(0.2, 0.06, 0.2, 0.02, MAT.concrete);
+    foot.position.set(x, 0.03, -0.02);
+    group.add(post, foot);
+  }
 
-  // Name plate on the front face.
+  // Name plate between the posts, facing the player.
   const plate = new CanvasDisplay(512, 96);
   plate.draw(name, (g, W, H) => {
-    g.fillStyle = '#d0ccc2';
+    g.fillStyle = '#e4e0d6';
     g.fillRect(0, 0, W, H);
-    g.fillStyle = '#4a4f55';
-    g.font = '600 54px system-ui, sans-serif';
+    g.fillStyle = '#3f454b';
+    g.font = '700 56px system-ui, sans-serif';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.fillText(name.toUpperCase(), W / 2, H / 2 + 3);
   });
-  const plateMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.9, 0.17),
-    new THREE.MeshStandardMaterial({ map: plate.texture, roughness: 0.9 }),
-  );
-  plateMesh.position.set(0, 0.3, d / 2 + 0.002);
+  const plateBoard = rounded(0.98, 0.2, 0.03, 0.01, MAT.offWhite);
+  plateBoard.position.set(0, panelBottom - 0.2, -0.02);
+  group.add(plateBoard);
+  const plateMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.17),
+    new THREE.MeshStandardMaterial({ map: plate.texture, roughness: 0.9 }));
+  plateMesh.position.set(0, panelBottom - 0.2, 0.0);
   group.add(plateMesh);
 
-  // Wedge under the sloped panel.
-  const s = new THREE.Shape();
-  const run = Math.cos(PANEL.tilt) * PANEL.depth;
-  const rise = Math.sin(PANEL.tilt) * PANEL.depth;
-  s.moveTo(0, 0);
-  s.lineTo(-run, rise);
-  s.lineTo(-run, 0);
-  s.closePath();
-  const wedgeGeo = new THREE.ExtrudeGeometry(s, { depth: PANEL.width, bevelEnabled: false });
-  wedgeGeo.rotateY(-Math.PI / 2);
-  wedgeGeo.translate(PANEL.width / 2, 0, 0);
-  const wedge = new THREE.Mesh(wedgeGeo, MAT.plinth);
-  // Low edge at the front (z=0), high edge at the back (z=-run).
-  wedge.position.set(0, h, d / 2 - 0.02);
-  wedge.castShadow = true;
-  group.add(wedge);
-
-  // The sloped control panel.
+  // The sloped control panel on top of the posts.
   const panel = new THREE.Group();
-  panel.position.set(0, h + rise / 2 + 0.012, d / 2 - 0.02 - run / 2);
+  panel.position.set(0, PANEL.height, 0);
   panel.rotation.x = PANEL.tilt;
   group.add(panel);
-  const top = rounded(PANEL.width, 0.03, PANEL.depth, 0.012, MAT.controlPanel);
+  const top = rounded(PANEL.width, 0.04, PANEL.depth, 0.015, MAT.controlPanel);
   panel.add(top);
 
   // MW display on the right side of the panel.
   const display = new CanvasDisplay(512, 200);
   const dispMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.5, 0.195).rotateX(-Math.PI / 2),
+    new THREE.PlaneGeometry(0.4, 0.156).rotateX(-Math.PI / 2),
     new THREE.MeshBasicMaterial({ map: display.texture, toneMapped: false }),
   );
-  dispMesh.position.set(0.5, 0.017, 0);
+  dispMesh.position.set(0.36, 0.022, 0);
   panel.add(dispMesh);
 
-  return { group, panel, display, anchorLocal: new THREE.Vector3(0, 0, d / 2 + 0.25) };
+  return { group, panel, display };
 }
 
 /** Slider track and handle on a base's panel. Returns a setter for the value 0..1. */
 export function buildSlider(base: Base, stationId: string) {
   const len = TRACK.x1 - TRACK.x0;
   const track = new THREE.Mesh(new RoundedBoxGeometry(len + 0.08, 0.02, 0.07, 2, 0.008), MAT.track);
-  track.position.set((TRACK.x0 + TRACK.x1) / 2, 0.018, 0.02);
+  track.position.set((TRACK.x0 + TRACK.x1) / 2, 0.022, 0.02);
   track.userData.interact = { stationId, role: 'track' } satisfies Interactable;
   base.panel.add(track);
 
@@ -144,14 +135,14 @@ export function buildSlider(base: Base, stationId: string) {
   for (let i = 0; i <= 10; i++) {
     const tick = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.002, i % 5 === 0 ? 0.05 : 0.03),
       new THREE.MeshBasicMaterial({ color: '#aeb8c2' }));
-    tick.position.set(TRACK.x0 + (len * i) / 10, 0.018, -0.07);
+    tick.position.set(TRACK.x0 + (len * i) / 10, 0.022, -0.07);
     base.panel.add(tick);
   }
 
   // Lit fill along the track (LED-like), shows the set point.
   const fill = new THREE.Mesh(new THREE.BoxGeometry(1, 0.004, 0.022),
     new THREE.MeshBasicMaterial({ color: '#59c3ff', toneMapped: false }));
-  fill.position.set(TRACK.x0, 0.03, 0.02);
+  fill.position.set(TRACK.x0, 0.034, 0.02);
   base.panel.add(fill);
 
   const handleMat = MAT.handle.clone();
@@ -159,7 +150,7 @@ export function buildSlider(base: Base, stationId: string) {
   handleMat.emissiveIntensity = 0;
   const handle = new THREE.Mesh(new RoundedBoxGeometry(0.07, 0.07, 0.13, 3, 0.02), handleMat);
   handle.castShadow = true;
-  handle.position.set(TRACK.x0, 0.055, 0.02);
+  handle.position.set(TRACK.x0, 0.06, 0.02);
   handle.userData.interact = { stationId, role: 'handle' } satisfies Interactable;
   base.panel.add(handle);
   // a grip line on the handle

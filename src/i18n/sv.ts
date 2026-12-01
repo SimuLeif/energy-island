@@ -64,7 +64,8 @@ export const sv = {
     grabbing: 'Dra musen åt höger/vänster · släpp knappen när du är klar',
     hoverSlider: 'Håll in musknappen och dra · scroll = ±0,5 MW',
     hoverBattery: 'Klicka för att ansluta eller koppla från',
-    batteryLocked: 'Batteriet används i ett senare uppdrag',
+    batteryOn: 'Batteriet är anslutet: det jämnar ut skillnaden mellan produktion och förbrukning (högst 20 MW)',
+    batteryOff: 'Batteriet är frånkopplat',
   },
 
   start: {
@@ -89,12 +90,13 @@ export const sv = {
         'Om förbrukningen är större än produktionen sjunker nätets frekvens under 50 Hz, och en del av förbrukningen kan inte få el. Den syns som <span class="c-yellow">blinkande gult</span> på marken.',
         'Om produktionen är större än förbrukningen stiger frekvensen över 50 Hz. Visarna på elnätsskylten i mitten av parken visar hur det går.',
         '<b>Grönt</b> på marken är produktion på väg in i nätet. <span class="c-orange">Orange</span> är el som faktiskt kommer fram till en förbrukare.',
-        'I det här uppdraget ska du tända bostäderna: höj förbrukningen där, starta produktion någonstans och få nätet i balans.',
+        '<b>Batteriet</b> kan du ansluta och koppla från med spaken. När det är anslutet jämnar det ut skillnaden åt dig, så länge det räcker (högst 20 MW). Det är bra att veta, men i det här uppdraget ska kraftverken klara balansen själva.',
+        'I det här uppdraget ska du tända bostäderna: höj förbrukningen där, starta ett kraftverk och få produktion och förbrukning lika stora.',
       ],
       goals: {
         demand: 'Höj förbrukningen i bostäderna till minst 10 MW',
-        delivered: 'Starta produktion så att bostäderna får minst 10 MW',
-        hold: 'Håll nätet i balans i 10 sekunder (±0,5 MW)',
+        delivered: 'Starta kraftverk så att bostäderna får minst 10 MW',
+        hold: 'Få kraftverken att producera lika mycket som förbrukningen i 10 sekunder (±0,5 MW). Batteriet räknas inte.',
       },
     },
   },

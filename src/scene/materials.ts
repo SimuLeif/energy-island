@@ -5,8 +5,6 @@ const std = (color: string, roughness = 0.85, metalness = 0) =>
   new THREE.MeshStandardMaterial({ color, roughness, metalness });
 
 export const MAT = {
-  plinth: std('#dcd8cf', 0.9),
-  plinthDark: std('#b9b4a9', 0.9),
   controlPanel: std('#39434e', 0.6),
   track: std('#1c232b', 0.5),
   handle: std('#2f7de1', 0.45),

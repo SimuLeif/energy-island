@@ -1,5 +1,6 @@
 // Placeholder station models built from soft, rounded shapes.
-// Each sits on top of the plinth (y = MODEL_AREA.y) behind the control panel,
+// Each is built at table-model size on the ground (y = MODEL_AREA.y) and scaled
+// up by MODEL_SCALE where it is placed,
 // and reacts to the simulation (rotors spin, windows light up, smoke rises).
 // They can later be swapped for Blender GLB models with the same footprint.
 
@@ -25,7 +26,7 @@ function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 
   return m;
 }
 
-/** A soft grassy patch that covers the plinth top like a diorama. */
+/** A low grassy base under the model. */
 function grassPatch(w = 1.72, d = 0.86, z = -0.2) {
   const m = mesh(new RoundedBoxGeometry(w, 0.04, d, 2, 0.015), MAT.grass, 0, Y + 0.02, z);
   return m;

@@ -65,10 +65,30 @@ describe('grid simulation', () => {
   });
 
   it('battery discharges into the grid and respects limits', () => {
-    const s = createGrid({ battery: { connected: true, socMWh: 20, setpointMW: 50 } });
+    const s = createGrid({ battery: { connected: true, mode: 'manual', socMWh: 20, setpointMW: 50 } });
     run(s, 1);
     expect(s.battery.powerMW).toBe(20);
     expect(s.battery.socMWh).toBeLessThan(20);
+  });
+
+  it('connected battery balances a shortage automatically', () => {
+    const s = createGrid({ battery: { connected: true } });
+    setSetpoint(s, 'housing', 15);
+    setSetpoint(s, 'wind', 10);
+    run(s, 5);
+    expect(s.battery.powerMW).toBeCloseTo(5);
+    expect(s.delivered.housing).toBeCloseTo(15);
+    expect(s.balanced).toBe(true);
+    expect(s.stationMismatchMW).toBeCloseTo(-5);
+  });
+
+  it('connected battery charges from a surplus, max 20 MW', () => {
+    const s = createGrid({ battery: { connected: true } });
+    setSetpoint(s, 'bio', 30);
+    run(s, 1);
+    expect(s.battery.powerMW).toBeCloseTo(-20);
+    expect(s.battery.socMWh).toBeGreaterThan(20);
+    expect(s.balanced).toBe(false);
   });
 
   it('disconnected battery does nothing', () => {
@@ -80,6 +100,18 @@ describe('grid simulation', () => {
 });
 
 describe('mission 1', () => {
+  it('battery alone does not complete the mission', () => {
+    const s = createGrid();
+    mission1.setup(s);
+    s.battery.connected = true;
+    const tr = new MissionTracker(mission1);
+    setSetpoint(s, 'housing', 12);
+    for (let t = 0; t < 15; t += 0.05) { step(s, 0.05); tr.update(s, 0.05); }
+    expect(s.delivered.housing).toBeCloseTo(12);
+    expect(tr.progress.delivered.done).toBe(false);
+    expect(tr.completed).toBe(false);
+  });
+
   it('is completed by 12 MW wind to 12 MW housing held for 10 s', () => {
     const s = createGrid();
     mission1.setup(s);

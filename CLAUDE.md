@@ -6,6 +6,7 @@ Web-based 3D first-person game about balancing electricity production and consum
 
 - **Stack:** Vite + TypeScript + plain Three.js. No React. HTML/CSS for the left panel and overlays. Vitest for the simulation.
 - **Movement:** first person is the main mode, desktop with keyboard and mouse. Eye height 1.65 m, walk 2 m/s, Shift to run. The player stays inside the park and can't walk through stations.
+- **Layout:** like the physical table model, eight stations stand in an even ring (one every 45°) around the grid panel, the "control tower". The tower has four faces pointing diagonally. Each model stands directly on the ground (built at table size, scaled ×1.8). Its slider and display sit on a small sign on two posts *beside* the model, on the outer side and facing outward, so the player looks in toward the tower while adjusting. Energy lines leave from the model's tower side. A walkway ring runs outside the stations.
 - **Interaction:** aim the crosshair at a slider, hold the mouse button and drag sideways (camera look freezes while dragging). Scroll = ±0.5 MW. Set points snap to 0.5 MW.
 - **Language:** Swedish first. All strings live in `src/i18n/sv.ts`, structured so English can be added like in Autolab.
 - **Look:** simple but not boxy. Soft rounded shapes and a matte "3D-printed exhibition model" palette. Placeholder models are generated in code with the same footprint that Blender GLBs will use later.
@@ -19,7 +20,7 @@ Web-based 3D first-person game about balancing electricity production and consum
 - Shortage: what exists is shared proportionally (or hospital first, as a setting). The rest is "undelivered" and shown blinking yellow.
 - Frequency is driven by **production − demand**, so a shortage also pulls frequency below 50 Hz: df/dt = ΔP/(2·H·S)·f0 − D·(f − f0), with H = 4 s, S = 100 MVA, D = 0.65, clamped to 47–53 Hz. Voltage is about ±1 V per MW of mismatch, with a lag.
 - Balanced = |production − demand| ≤ 0.5 MW.
-- Battery: ±20 MW, 0–40 MWh. Present but locked (disconnected) in mission 1.
+- Battery: ±20 MW, 0–40 MWh. The player can connect or disconnect it at any time, including in mission 1. When connected it acts as an automatic buffer (mode 'auto'): it covers the mismatch between station production and demand within its limits. `stationProductionMW` and `stationMismatchMW` ignore the battery. Mission 1's goals use those, so the battery can't complete the mission for the player.
 
 ## Stations
 

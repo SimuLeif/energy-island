@@ -160,7 +160,7 @@ function buildIslands(): THREE.Group {
 function isFree(x: number, z: number, margin: number): boolean {
   if (pathDistance(x, z) < 1.2 + margin) return false;
   if (Math.hypot(x, z) < 2.5 + margin) return false;
-  for (const p of PLACEMENTS) if (Math.hypot(x - p.x, z - p.z) < 2.2 + margin) return false;
+  for (const p of PLACEMENTS) if (Math.hypot(x - p.x, z - p.z) < 2.9 + margin) return false;
   return true;
 }
 
