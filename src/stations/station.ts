@@ -89,6 +89,7 @@ export function buildStation(p: Placement, groundY: number): StationView {
         base.display.draw(`${sp}|${sub}`, (g, W, H) =>
           drawReadout(g, W, H, main, 'MW', sub, '#9fd8ff', sp < 0 ? '#ffb04a' : '#6dff9a'));
         model.update(s, dt, time);
+      base.updateMeter(s.frequencyHz, dt);
         return;
       }
       const short = isConsumer ? s.undelivered[id as ConsumerId] : 0;
@@ -97,6 +98,7 @@ export function buildStation(p: Placement, groundY: number): StationView {
       base.display.draw(`${sp.toFixed(1)}|${sub}|${blink}`, (g, W, H) =>
         drawReadout(g, W, H, fmt(sp), 'MW', sub, blink ? '#ffe04a' : '#8a7a2a', isConsumer ? '#ffb04a' : '#6dff9a'));
       model.update(s, dt, time);
+      base.updateMeter(s.frequencyHz, dt);
     },
   };
 }
@@ -144,6 +146,7 @@ function batteryStation(
       base.display.draw(key, (g, W, H) =>
         drawReadout(g, W, H, fmt(soc), 'MWh', on ? t.battery.connected : t.battery.disconnected, on ? '#6dff9a' : '#ff8a6a', '#7fd0ff'));
       model.update(s, dt, time);
+      base.updateMeter(s.frequencyHz, dt);
     },
   };
 }

@@ -1,4 +1,4 @@
-// The central grid panel: a free-standing four-sided sign with the same
+// The control tower in the middle of the park: a tall four-sided sign with the same
 // instruments on every side, so it can be read from anywhere in the park.
 // Analog needles point straight up at 50 Hz and 230 V.
 
@@ -8,8 +8,10 @@ import type { GridState } from '../sim/grid';
 import { fmt, t } from '../i18n/sv';
 import { MAT } from '../scene/materials';
 import { contactShadow } from '../scene/world';
+import { drawGauge } from './gauge';
 
-const FACE_W = 1.5, FACE_H = 0.95, FACE_Y = 1.45;
+// Big and high enough to read from the stations (8-9 m away) above the models.
+const FACE_W = 2.6, FACE_H = 2.1, FACE_Y = 2.85;
 const SIDES = 4;
 // Faces point diagonally (45°, 135°, ...), so each side faces two of the eight stations.
 const FACE_OFFSET = Math.PI / SIDES;
@@ -47,9 +49,9 @@ export function buildGridPanel(groundY: number): GridPanel {
     face.rotation.y = Math.PI;
     side.add(face);
     // wooden frame
-    const frameT = 0.07;
+    const frameT = 0.1;
     const fr = (w: number, h: number, x: number, y: number) => {
-      const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, 0.07, 2, 0.015), MAT.wood);
+      const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, 0.1, 2, 0.02), MAT.wood);
       m.position.set(x, y, -apothem + 0.02);
       m.castShadow = true;
       side.add(m);
@@ -73,110 +75,84 @@ export function buildGridPanel(groundY: number): GridPanel {
   cap.castShadow = true;
   group.add(cap);
   // centre post and stone foot
-  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, FACE_Y - FACE_H / 2, 16), MAT.woodDark);
+  const post = new THREE.Mesh(new RoundedBoxGeometry(0.6, FACE_Y - FACE_H / 2, 0.6, 2, 0.04), MAT.woodDark);
+  post.rotation.y = Math.PI / 4;
   post.position.y = (FACE_Y - FACE_H / 2) / 2;
   post.castShadow = true;
   group.add(post);
-  const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.58, 0.12, 24), MAT.concrete);
-  foot.position.y = 0.06;
+  const foot = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.35, 0.14, 32), MAT.concrete);
+  foot.position.y = 0.07;
   foot.receiveShadow = true;
   group.add(foot);
-  const sh = contactShadow(2.6, 2.6, 0.45);
+  const sh = contactShadow(4.2, 4.2, 0.45);
   sh.position.y = 0.015;
   group.add(sh);
 
   // Smoothed values so the needles move like real instruments.
   let hz = 50, v = 230, acc = 0;
 
+  // Face layout, made to be read from a distance: one big Hz meter, the
+  // balance lamp, production and consumption in big digits, a smaller V meter.
   const draw = (s: GridState, time: number) => {
     const W = canvas.width, H = canvas.height;
     g.fillStyle = '#f3efe4';
     g.fillRect(0, 0, W, H);
     g.fillStyle = '#4a4f55';
-    g.font = '700 46px system-ui, sans-serif';
+    g.font = '800 64px system-ui, sans-serif';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillText(t.gridSign.title, W / 2, 44);
+    g.fillText(t.gridSign.title, W / 2, 56);
 
-    const gauge = (cx: number, cy: number, r: number, val: number, min: number, max: number, nominal: number, unit: string, okBand: number) => {
-      // dial
-      g.fillStyle = '#ffffff';
-      g.beginPath(); g.arc(cx, cy, r + 10, 0, Math.PI * 2); g.fill();
-      g.lineWidth = 6; g.strokeStyle = '#3d4248'; g.stroke();
-      const span = Math.PI * 0.75; // ±135°
-      const ang = (x: number) => -Math.PI / 2 + ((x - nominal) / (max - min)) * 2 * span;
-      // green band around nominal
-      g.lineWidth = 16;
-      g.strokeStyle = '#7cc47f';
-      g.beginPath(); g.arc(cx, cy, r - 14, ang(nominal - okBand), ang(nominal + okBand)); g.stroke();
-      g.strokeStyle = '#e2a24f';
-      g.beginPath(); g.arc(cx, cy, r - 14, ang(min), ang(nominal - okBand * 6)); g.stroke();
-      g.beginPath(); g.arc(cx, cy, r - 14, ang(nominal + okBand * 6), ang(max)); g.stroke();
-      // ticks and labels
-      g.strokeStyle = '#2b2f33';
-      g.fillStyle = '#2b2f33';
-      g.font = '600 26px system-ui, sans-serif';
-      const steps = 6;
-      for (let i = 0; i <= steps * 2; i++) {
-        const x = min + ((max - min) * i) / (steps * 2);
-        const a = ang(x);
-        const major = i % 2 === 0;
-        g.lineWidth = major ? 4 : 2;
-        g.beginPath();
-        g.moveTo(cx + Math.cos(a) * (r - (major ? 34 : 26)), cy + Math.sin(a) * (r - (major ? 34 : 26)));
-        g.lineTo(cx + Math.cos(a) * (r - 4), cy + Math.sin(a) * (r - 4));
-        g.stroke();
-        if (major) g.fillText(String(Math.round(x)), cx + Math.cos(a) * (r - 60), cy + Math.sin(a) * (r - 60));
-      }
-      g.font = '700 34px system-ui, sans-serif';
-      g.fillText(unit, cx, cy + r * 0.45);
-      // needle
-      const a = ang(Math.min(max, Math.max(min, val)));
-      g.strokeStyle = '#c8322a';
-      g.lineWidth = 7;
-      g.lineCap = 'round';
-      g.beginPath();
-      g.moveTo(cx - Math.cos(a) * 20, cy - Math.sin(a) * 20);
-      g.lineTo(cx + Math.cos(a) * (r - 18), cy + Math.sin(a) * (r - 18));
-      g.stroke();
-      g.fillStyle = '#2b2f33';
-      g.beginPath(); g.arc(cx, cy, 14, 0, Math.PI * 2); g.fill();
-    };
-
-    const r = 150;
-    gauge(250, 270, r, hz, 47, 53, 50, t.gridSign.hz, 0.1);
-    gauge(W - 250, 270, r, v, 200, 260, 230, t.gridSign.volt, 0.8);
-    // precise values under the gauges
-    g.font = '700 40px "Courier New", ui-monospace, monospace';
+    // Big frequency meter on the left.
+    drawGauge(g, { cx: 300, cy: 400, r: 250, value: hz, min: 47, max: 53, nominal: 50, unit: t.gridSign.hz, okBand: 0.1, k: 1.6 });
     g.fillStyle = '#2b2f33';
-    g.fillText(`${fmt(hz, 2)} Hz`, 250, 470);
-    g.fillText(`${fmt(v, 0)} V`, W - 250, 470);
+    g.font = '700 70px "Courier New", ui-monospace, monospace';
+    g.fillText(`${fmt(hz, 2)} Hz`, 300, 730);
 
-    // balance lamp
+    // Balance lamp, top right.
+    const RX = 790;
     const ok = s.balanced;
     const blink = !ok && Math.floor(time * 3) % 2 === 0;
     g.fillStyle = ok ? '#3fcf5f' : blink ? '#ffd23a' : '#8a7a2a';
-    g.beginPath(); g.arc(W / 2, 220, 34, 0, Math.PI * 2); g.fill();
-    g.lineWidth = 5; g.strokeStyle = '#3d4248'; g.stroke();
+    g.beginPath(); g.arc(RX - 150, 170, 52, 0, Math.PI * 2); g.fill();
+    g.lineWidth = 7; g.strokeStyle = '#3d4248'; g.stroke();
     g.fillStyle = '#2b2f33';
-    g.font = '700 26px system-ui, sans-serif';
-    g.fillText(ok ? t.panel.balanced.toUpperCase() : (s.productionMW > s.demandMW ? t.panel.tooMuch : t.panel.tooLittle).toUpperCase(), W / 2, 286);
+    g.font = '800 44px system-ui, sans-serif';
+    g.textAlign = 'left';
+    const status = (ok ? t.panel.balanced : (s.productionMW > s.demandMW ? t.panel.tooMuch : t.panel.tooLittle)).toUpperCase();
+    const maxW = W - 24 - (RX - 82), tw = g.measureText(status).width;
+    g.save();
+    g.translate(RX - 82, 172);
+    if (tw > maxW) g.scale(maxW / tw, 1);
+    g.fillText(status, 0, 0);
+    g.restore();
+    g.textAlign = 'center';
 
-    // digital readouts
-    const readout = (x: number, label: string, val: number, color: string) => {
+    // Production and consumption in big digits.
+    const readout = (y: number, label: string, val: number, color: string) => {
       g.fillStyle = '#4a4f55';
-      g.font = '700 26px system-ui, sans-serif';
-      g.fillText(label, x, 528);
+      g.font = '700 36px system-ui, sans-serif';
+      g.fillText(label, RX, y);
       g.fillStyle = '#0b1310';
-      g.fillRect(x - 170, 548, 340, 82);
+      g.fillRect(RX - 200, y + 26, 400, 100);
       g.fillStyle = color;
-      g.shadowColor = color; g.shadowBlur = 12;
-      g.font = '700 58px "Courier New", ui-monospace, monospace';
-      g.fillText(`${fmt(val)} MW`, x, 592);
+      g.shadowColor = color; g.shadowBlur = 14;
+      g.font = '700 76px "Courier New", ui-monospace, monospace';
+      g.fillText(`${fmt(val)}`, RX - 30, y + 78);
+      g.font = '700 40px system-ui, sans-serif';
+      g.fillText('MW', RX + 150, y + 82);
       g.shadowBlur = 0;
     };
-    readout(W * 0.27, t.gridSign.production, s.productionMW, '#6dff9a');
-    readout(W * 0.73, t.gridSign.consumption, s.demandMW, '#ffb04a');
+    readout(270, t.gridSign.production, s.productionMW, '#6dff9a');
+    readout(440, t.gridSign.consumption, s.demandMW, '#ffb04a');
+
+    // Smaller voltage meter, bottom right.
+    drawGauge(g, { cx: RX - 70, cy: 720, r: 92, value: v, min: 200, max: 260, nominal: 230, unit: t.gridSign.volt, okBand: 0.8, labels: false, k: 0.7 });
+    g.fillStyle = '#2b2f33';
+    g.font = '700 54px "Courier New", ui-monospace, monospace';
+    g.textAlign = 'left';
+    g.fillText(`${fmt(v, 0)} V`, RX + 40, 724);
+    g.textAlign = 'center';
     tex.needsUpdate = true;
   };
 

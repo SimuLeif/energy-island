@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { MAT } from '../scene/materials';
+import { drawGauge } from '../gridpanel/gauge';
 
 export const PANEL = {
   width: 1.24,
@@ -69,6 +70,8 @@ export interface Base {
   /** Group that holds the panel parts; its local X runs along the slider. */
   panel: THREE.Group;
   display: CanvasDisplay;
+  /** Move the small frequency meter on the sign (call every frame). */
+  updateMeter: (hz: number, dt: number) => void;
 }
 
 export function buildBase(name: string): Base {
@@ -120,7 +123,36 @@ export function buildBase(name: string): Base {
   dispMesh.position.set(0.36, 0.022, 0);
   panel.add(dispMesh);
 
-  return { group, panel, display };
+  // Small analog frequency meter on an arm above the left post, like the
+  // meters next to the stations on the physical table model.
+  const meter = new CanvasDisplay(256, 256);
+  const MX = -0.45, MY = PANEL.height + 0.42;
+  const arm = rounded(0.05, MY - panelBottom, 0.05, 0.01, MAT.darkSteel);
+  arm.position.set(MX, panelBottom + (MY - panelBottom) / 2, -0.12);
+  group.add(arm);
+  const housing = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.06, 32).rotateX(Math.PI / 2), MAT.controlPanel);
+  housing.position.set(MX, MY, -0.12);
+  housing.rotation.x = -0.15;
+  housing.castShadow = true;
+  group.add(housing);
+  const face = new THREE.Mesh(new THREE.CircleGeometry(0.13, 40),
+    new THREE.MeshBasicMaterial({ map: meter.texture, toneMapped: false }));
+  face.position.set(MX, MY, -0.12);
+  face.rotation.x = -0.15;
+  face.translateZ(0.032);
+  group.add(face);
+  let hzShown = 50;
+  const updateMeter = (hz: number, dt: number) => {
+    hzShown += (hz - hzShown) * Math.min(1, dt * 6);
+    meter.draw(hzShown.toFixed(2), (g, W, H) => {
+      g.fillStyle = '#3b4652';
+      g.fillRect(0, 0, W, H);
+      drawGauge(g, { cx: W / 2, cy: H / 2, r: 108, value: hzShown, min: 47, max: 53, nominal: 50, unit: 'Hz', okBand: 0.1, k: 0.7 });
+    });
+  };
+  updateMeter(50, 1);
+
+  return { group, panel, display, updateMeter };
 }
 
 /** Slider track and handle on a base's panel. Returns a setter for the value 0..1. */
