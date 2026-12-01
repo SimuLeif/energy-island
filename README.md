@@ -1,4 +1,15 @@
-# Energiön (Energy Island)
+# Ålands energilabb – website and the game Energiön
+
+The whole website for Ålands energilabb (Högskolan på Åland). It replaces the previous homepage.
+
+| Page | Address | Contents |
+|---|---|---|
+| Start | `/` | What the lab is, and three ways in |
+| Drift | `/drift/` | The lab's microgrid: simulated data for one day now, live data (MQTT) later |
+| Teknik | `/teknik/` | The wiki: one article per technology, e.g. `/teknik/#vatgas` |
+| Spel | `/spel/` | The 3D game Energiön |
+
+## The game: Energiön
 
 A 3D first-person game for Ålands energilabb (Högskolan på Åland). You walk around a coastal park full of station models, as on the lab's physical table model, and keep the island's grid in balance using the sliders on each station.
 
@@ -20,18 +31,23 @@ The game follows the structure of Autolab: each mission starts with a short chap
 npm install
 npm run dev      # local dev server with live reload
 npm test         # simulation tests
-npm run build    # builds the finished game into dist/
+npm run build    # builds the finished website into dist/
 ```
 
 ## Publish
 
 - **GitHub Pages:** every push to `main` is built and published automatically (`.github/workflows/deploy.yml`).
-- **Your own server:** run `npm run build` and copy the contents of `dist/` to any static web server (nginx, Caddy, Apache). There is no database and no server-side code. The game works from any folder.
+- **Your own server:** run `npm run build` and copy the contents of `dist/` to any static web server (nginx, Caddy, Apache). There is no database and no server-side code. The site works from any folder.
 
 ## Folders
 
 | Folder | Contents |
 |---|---|
+| `index.html`, `drift/`, `teknik/`, `spel/` | One HTML file per page |
+| `src/site/` | Shared menu and look for all pages |
+| `src/pages/` | Code for the Start, Drift and Teknik pages |
+| `src/content/tech.ts` | **All technology texts** (the wiki, Drift and the game use this one file) |
+| `src/drift/source.ts` | Drift data: the simulated day, and where an MQTT source plugs in later |
 | `src/sim/` | The grid simulation: pure logic, no graphics, tested in `tests/` |
 | `src/missions/` | Missions as data: start state, goals, chapter text |
 | `src/stations/` | Station models, the control sign with slider and display |

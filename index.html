@@ -3,18 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Energiön – Ålands energilabb</title>
+    <title>Ålands energilabb</title>
+    <meta name="description" content="Ålands energilabb vid Högskolan på Åland: labbets microgrid, tekniken bakom och spelet Energiön." />
   </head>
-  <body>
-    <div id="app">
-      <aside id="panel"></aside>
-      <main id="view">
-        <div id="crosshair"></div>
-        <div id="tip"></div>
-        <div id="help"></div>
-        <div id="overlay" hidden></div>
-      </main>
-    </div>
-    <script type="module" src="/src/main.ts"></script>
+  <body data-page="start" data-root="./">
+    <main id="start"></main>
+    <footer class="site-footer">Ålands energilabb · Högskolan på Åland</footer>
+    <script type="module" src="/src/pages/start.ts"></script>
   </body>
 </html>

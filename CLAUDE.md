@@ -1,4 +1,12 @@
-# Energy Island
+# Ålands energilabb website + Energy Island
+
+This repo is the **whole website** of Ålands energilabb and fully replaces the old homepage. It is a Vite multi-page site: Start (`/`), Drift (`/drift/`), Teknik (`/teknik/`, the wiki, with articles at `#id`) and Spel (`/spel/`, the game). A shared top menu (`src/site/nav.ts`) uses `data-root` on `<body>` for relative links.
+
+- **Content in one place:** `src/content/tech.ts` holds all technology texts (lab and island). The wiki, Drift and (later) the game's fact cards read from it. `onIsland` marks what exists in the game. Biopower is on the island but not in the lab, so it is not on Drift.
+- **Drift:** `src/drift/source.ts` defines a `DataSource` interface. `SimulatedSource` plays back one simulated day (priority: surplus → battery → electrolyser → export; shortage → battery → fuel cell in the evening → diesel only during the load test → import). An MQTT source can be added later with the same interface.
+- Icons are inline SVG (`src/content/icons.ts`), not font glyphs.
+
+## The game
 
 Web-based 3D first-person game about balancing electricity production and consumption on an island, for Ålands energilabb at Högskolan på Åland. It follows the **Autolab** concept by a colleague (permission given to reuse their code freely): a calm digital twin with missions, a chapter before each mission, automatic goal checklists, and later certificates. No stress and no game-over.
 

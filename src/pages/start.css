@@ -1,0 +1,44 @@
+.hero {
+  background:
+    radial-gradient(1200px 400px at 80% -10%, rgba(79, 179, 230, .35), transparent 60%),
+    radial-gradient(900px 400px at 10% 110%, rgba(63, 207, 127, .25), transparent 60%),
+    #1f2a33;
+  color: #fff;
+}
+.hero-inner { max-width: 1180px; margin: 0 auto; padding: 64px 20px 72px; }
+.hero .kicker { font-size: 13px; text-transform: uppercase; letter-spacing: .12em; color: #9fd0ff; font-weight: 700; }
+.hero h1 { font-size: clamp(36px, 6vw, 60px); margin: 6px 0 14px; }
+.hero p { font-size: 18px; max-width: 62ch; color: #d6dee5; margin: 0 0 26px; }
+.hero-actions { display: flex; gap: 12px; flex-wrap: wrap; }
+.hero .btn:not(.primary) { background: transparent; color: #fff; border-color: rgba(255,255,255,.35); }
+
+.ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-top: -40px; }
+.way {
+  display: flex; flex-direction: column; gap: 8px; background: #fff; border: 1px solid var(--line); border-radius: 18px;
+  padding: 22px; color: var(--ink); text-decoration: none; box-shadow: 0 10px 30px rgba(31, 42, 51, .08);
+  transition: transform .15s, border-color .15s;
+}
+.way:hover { transform: translateY(-3px); border-color: #b9c2cb; }
+.way h2 { margin: 4px 0 0; font-size: 22px; }
+.way p { margin: 0; color: #4a535c; flex: 1; }
+.way-go { font-weight: 700; color: var(--accent); }
+.way-icon {
+  display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; font-size: 22px; font-weight: 800;
+  background: color-mix(in srgb, var(--c) 22%, white); color: color-mix(in srgb, var(--c) 70%, black);
+}
+
+.scale { margin-top: 28px; display: grid; gap: 18px; }
+.scale h2 { font-size: 22px; text-transform: none; letter-spacing: 0; color: var(--ink); margin: 0 0 6px; }
+.scale p { margin: 0; max-width: 75ch; }
+.scale-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; }
+.scale h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 8px; }
+.pills { display: flex; flex-wrap: wrap; gap: 8px; }
+.pill {
+  display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px 5px 5px; border-radius: 999px;
+  border: 1px solid var(--line); background: #fff; color: var(--ink); text-decoration: none; font-size: 14px; font-weight: 600;
+}
+.pill:hover { border-color: #b9c2cb; }
+.pill-badge {
+  display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; font-size: 12px; font-weight: 800;
+  background: color-mix(in srgb, var(--c) 22%, white); color: color-mix(in srgb, var(--c) 70%, black);
+}

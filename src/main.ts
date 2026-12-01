@@ -2,7 +2,10 @@
 // and the game panel together.
 
 import * as THREE from 'three';
+import { mountNav } from './site/nav';
 import './style.css';
+
+mountNav();
 import { createGrid, setSetpoint, step, type GridState } from './sim/grid';
 import { H2_CAPACITY_MWH, STATIONS, type SliderId, type StationId } from './sim/stations';
 import { MISSIONS } from './missions/mission1';

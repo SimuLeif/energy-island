@@ -13,7 +13,7 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: #c3dbe6; }
-#app { display: flex; height: 100%; }
+#app { display: flex; height: calc(100% - var(--nav-h)); }
 
 /* ---------------- left game panel ---------------- */
 #panel {
