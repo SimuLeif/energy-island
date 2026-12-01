@@ -15,6 +15,7 @@ export const mission1: Mission = {
     s.battery.connected = false;
     s.battery.socMWh = 20;
     s.battery.setpointMW = 0;
+    s.hydrogen.tankMWh = 400;
   },
   goals: [
     {

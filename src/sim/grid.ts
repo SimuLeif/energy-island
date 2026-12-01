@@ -11,16 +11,23 @@
 //    between production and demand: too little production -> frequency falls,
 //    too much -> it rises. Damping pulls it back toward 50 Hz.
 //  - Voltage follows the same mismatch with a small first-order lag.
+//  - Hydrogen is set by the player: + runs the fuel cell (produces), - runs
+//    the electrolyser (consumes). Both lose energy, so the tank gives back
+//    only about a third of what went in.
 //  - The battery, when connected, works as an automatic buffer: it discharges
 //    to cover a shortage and charges from a surplus (max 20 MW, 0-40 MWh).
 
 import {
   BATTERY_CAPACITY_MWH,
   CONSUMERS,
+  ELECTROLYSER_EFFICIENCY,
+  FUEL_CELL_EFFICIENCY,
+  H2_CAPACITY_MWH,
   PRODUCERS,
   STATIONS,
   type ConsumerId,
   type ProducerId,
+  type SliderId,
 } from './stations';
 
 export const NOMINAL_HZ = 50;
@@ -64,11 +71,18 @@ export interface BatteryState {
   powerMW: number;
 }
 
+export interface HydrogenState {
+  /** Energy content of the hydrogen in the tank, MWh. */
+  tankMWh: number;
+  /** Actual power: + fuel cell into the grid, - electrolyser from the grid. */
+  powerMW: number;
+}
+
 export interface GridState {
   /** Elapsed simulated time in seconds. */
   time: number;
   /** Set points from the sliders, MW. */
-  setpoint: Record<ProducerId | ConsumerId, number>;
+  setpoint: Record<SliderId, number>;
   /** Actual production per producer, MW. */
   output: Record<ProducerId, number>;
   /** Requested power per consumer, MW. */
@@ -78,9 +92,10 @@ export interface GridState {
   /** Requested but not delivered, MW. */
   undelivered: Record<ConsumerId, number>;
   battery: BatteryState;
-  /** Production from the power stations only (no battery), MW. */
+  hydrogen: HydrogenState;
+  /** Production from the power stations incl. the fuel cell (no battery), MW. */
   stationProductionMW: number;
-  /** Station production minus consumer demand, ignoring the battery, MW. */
+  /** Station production minus demand (consumers + electrolyser), ignoring the battery, MW. */
   stationMismatchMW: number;
   /** Total production into the grid (incl. battery discharge), MW. */
   productionMW: number;
@@ -94,18 +109,19 @@ export interface GridState {
   balanced: boolean;
 }
 
-const zeroProducers = (): Record<ProducerId, number> => ({ wind: 0, solar: 0, hydro: 0, bio: 0 });
+const zeroProducers = (): Record<ProducerId, number> => ({ wind: 0, solar: 0, bio: 0 });
 const zeroConsumers = (): Record<ConsumerId, number> => ({ housing: 0, factory: 0, hospital: 0 });
 
-export function createGrid(init?: Partial<{ battery: Partial<BatteryState> }>): GridState {
+export function createGrid(init?: Partial<{ battery: Partial<BatteryState>; hydrogen: Partial<HydrogenState> }>): GridState {
   return {
     time: 0,
-    setpoint: { ...zeroProducers(), ...zeroConsumers() },
+    setpoint: { ...zeroProducers(), ...zeroConsumers(), hydrogen: 0 },
     output: zeroProducers(),
     demand: zeroConsumers(),
     delivered: zeroConsumers(),
     undelivered: zeroConsumers(),
     battery: { connected: false, mode: 'auto', socMWh: 20, setpointMW: 0, powerMW: 0, ...init?.battery },
+    hydrogen: { tankMWh: 400, powerMW: 0, ...init?.hydrogen },
     stationProductionMW: 0,
     stationMismatchMW: 0,
     productionMW: 0,
@@ -120,8 +136,8 @@ export function createGrid(init?: Partial<{ battery: Partial<BatteryState> }>): 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 /** Change a slider set point, clamped to the station's range. */
-export function setSetpoint(state: GridState, id: ProducerId | ConsumerId, mw: number): void {
-  state.setpoint[id] = clamp(mw, 0, STATIONS[id].maxMW);
+export function setSetpoint(state: GridState, id: SliderId, mw: number): void {
+  state.setpoint[id] = clamp(mw, STATIONS[id].minMW ?? 0, STATIONS[id].maxMW);
 }
 
 /** Share `available` MW between consumers according to the policy. */
@@ -165,6 +181,23 @@ export function step(state: GridState, dt: number, settings: GridSettings = DEFA
     demand += state.demand[id];
   }
 
+  // Hydrogen, limited by what is in (or fits in) the tank.
+  const hours = (dt * settings.timeScale) / 3600;
+  const h2 = state.hydrogen;
+  let hp = state.setpoint.hydrogen;
+  if (hp > 0) {
+    hp = Math.min(hp, (h2.tankMWh * FUEL_CELL_EFFICIENCY) / Math.max(hours, 1e-9));
+    h2.tankMWh -= (hp / FUEL_CELL_EFFICIENCY) * hours;
+  } else if (hp < 0) {
+    hp = Math.max(hp, -(H2_CAPACITY_MWH - h2.tankMWh) / (ELECTROLYSER_EFFICIENCY * Math.max(hours, 1e-9)));
+    h2.tankMWh += -hp * ELECTROLYSER_EFFICIENCY * hours;
+  }
+  h2.tankMWh = clamp(h2.tankMWh, 0, H2_CAPACITY_MWH);
+  h2.powerMW = hp;
+  const electrolyser = Math.max(0, -hp);
+  production += Math.max(0, hp);
+  demand += electrolyser;
+
   state.stationProductionMW = production;
   state.stationMismatchMW = production - demand;
 
@@ -175,7 +208,6 @@ export function step(state: GridState, dt: number, settings: GridSettings = DEFA
     const max = STATIONS.battery.maxMW;
     const wanted = b.mode === 'auto' ? demand - production : b.setpointMW;
     let p = clamp(wanted, -max, max);
-    const hours = (dt * settings.timeScale) / 3600;
     if (p > 0) p = Math.min(p, b.socMWh / Math.max(hours, 1e-9));
     if (p < 0) p = Math.max(p, -(BATTERY_CAPACITY_MWH - b.socMWh) / Math.max(hours, 1e-9));
     b.powerMW = p;
@@ -187,8 +219,8 @@ export function step(state: GridState, dt: number, settings: GridSettings = DEFA
   state.productionMW = production + batteryIn;
   state.demandMW = demand + batteryOut;
 
-  // Consumers share what is available after battery charging.
-  const forConsumers = Math.max(0, state.productionMW - batteryOut);
+  // Consumers share what is left after battery charging and the electrolyser.
+  const forConsumers = Math.max(0, state.productionMW - batteryOut - electrolyser);
   state.delivered = allocate(state.demand, forConsumers, settings.allocation);
   state.deliveredMW = 0;
   for (const id of CONSUMERS) {

@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import './style.css';
 import { createGrid, setSetpoint, step, type GridState } from './sim/grid';
-import { STATIONS, type StationId } from './sim/stations';
+import { H2_CAPACITY_MWH, STATIONS, type SliderId, type StationId } from './sim/stations';
 import { MISSIONS } from './missions/mission1';
 import { MissionTracker } from './missions/tracker';
 import { buildWorld, heightAt } from './scene/world';
@@ -111,7 +111,7 @@ const ray = new THREE.Raycaster();
 ray.far = REACH;
 const centre = new THREE.Vector2(0, 0);
 let hovered: { view: StationView; info: Interactable; point: THREE.Vector3 } | null = null;
-let grabbing: { id: Exclude<StationId, 'battery'>; acc: number } | null = null;
+let grabbing: { id: SliderId; acc: number } | null = null;
 let message: { text: string; until: number } | null = null;
 const crosshair = document.getElementById('crosshair')!;
 const tip = document.getElementById('tip')!;
@@ -139,7 +139,7 @@ renderer.domElement.addEventListener('mousedown', (e) => {
     message = { text: grid.battery.connected ? t.help.batteryOn : t.help.batteryOff, until: performance.now() + 3500 };
     return;
   }
-  const id = sv.id as Exclude<StationId, 'battery'>;
+  const id = sv.id as SliderId;
   if (info.role === 'track' && sv.mwFromHit) setSetpoint(grid, id, sv.mwFromHit(point));
   grabbing = { id, acc: grid.setpoint[id] };
   player.lookEnabled = false;
@@ -150,14 +150,14 @@ addEventListener('mouseup', () => {
 });
 document.addEventListener('mousemove', (e) => {
   if (!grabbing || !player.locked) return;
-  const max = STATIONS[grabbing.id].maxMW;
-  grabbing.acc = THREE.MathUtils.clamp(grabbing.acc + (e.movementX / DRAG_PX_FULL) * max, 0, max);
+  const spec = STATIONS[grabbing.id], min = spec.minMW ?? 0;
+  grabbing.acc = THREE.MathUtils.clamp(grabbing.acc + (e.movementX / DRAG_PX_FULL) * (spec.maxMW - min), min, spec.maxMW);
   setSetpoint(grid, grabbing.id, snap(grabbing.acc));
 });
 renderer.domElement.addEventListener('wheel', (e) => {
   if (!player.locked || !hovered || hovered.info.role === 'switch') return;
   e.preventDefault();
-  const id = hovered.view.id as Exclude<StationId, 'battery'>;
+  const id = hovered.view.id as SliderId;
   setSetpoint(grid, id, snap(grid.setpoint[id] + (e.deltaY < 0 ? 0.5 : -0.5)));
 }, { passive: false });
 document.addEventListener('pointerlockchange', () => {
@@ -175,7 +175,10 @@ function updateHud() {
     if (id === 'battery') {
       line = `<b>${t.stations.battery}</b> · ${fmt(grid.battery.socMWh)} / 40 MWh`;
     } else {
-      line = `<b>${t.stations[id]}</b> · ${fmt(grid.setpoint[id])} / ${STATIONS[id].maxMW} MW`;
+      const min = STATIONS[id].minMW;
+      line = min !== undefined
+        ? `<b>${t.stations[id]}</b> · ${grid.setpoint[id] > 0 ? '+' : ''}${fmt(grid.setpoint[id])} MW (${fmt(min, 0)} … +${STATIONS[id].maxMW}) · ${t.hydrogen.tank} ${fmt(grid.hydrogen.tankMWh, 0)} / ${H2_CAPACITY_MWH} MWh`
+        : `<b>${t.stations[id]}</b> · ${fmt(grid.setpoint[id])} / ${STATIONS[id].maxMW} MW`;
     }
     tip.innerHTML = line;
     tip.style.display = 'block';
@@ -242,7 +245,7 @@ requestAnimationFrame(frame);
 (window as unknown as { __game: unknown }).__game = {
   get grid() { return grid; },
   get tracker() { return tracker; },
-  setSetpoint: (id: Exclude<StationId, 'battery'>, mw: number) => setSetpoint(grid, id, mw),
+  setSetpoint: (id: SliderId, mw: number) => setSetpoint(grid, id, mw),
   setBattery: (on: boolean) => { grid.battery.connected = on; },
   teleport: (x: number, z: number, yaw: number, pitch = -0.12) => { player.place(x, z, yaw); player.pitch = pitch; },
   /** Stand in front of a station's control sign, looking in toward the tower. */

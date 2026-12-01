@@ -124,7 +124,7 @@ export function buildBase(name: string): Base {
 }
 
 /** Slider track and handle on a base's panel. Returns a setter for the value 0..1. */
-export function buildSlider(base: Base, stationId: string) {
+export function buildSlider(base: Base, stationId: string, zeroFrac = 0) {
   const len = TRACK.x1 - TRACK.x0;
   const track = new THREE.Mesh(new RoundedBoxGeometry(len + 0.08, 0.02, 0.07, 2, 0.008), MAT.track);
   track.position.set((TRACK.x0 + TRACK.x1) / 2, 0.022, 0.02);
@@ -133,8 +133,9 @@ export function buildSlider(base: Base, stationId: string) {
 
   // Tick marks every 10 % (thin light lines).
   for (let i = 0; i <= 10; i++) {
-    const tick = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.002, i % 5 === 0 ? 0.05 : 0.03),
-      new THREE.MeshBasicMaterial({ color: '#aeb8c2' }));
+    const isZero = zeroFrac > 0 && Math.abs(i / 10 - zeroFrac) < 1e-6;
+    const tick = new THREE.Mesh(new THREE.BoxGeometry(isZero ? 0.012 : 0.005, 0.002, isZero ? 0.07 : i % 5 === 0 ? 0.05 : 0.03),
+      new THREE.MeshBasicMaterial({ color: isZero ? '#ffffff' : '#aeb8c2' }));
     tick.position.set(TRACK.x0 + (len * i) / 10, 0.022, -0.07);
     base.panel.add(tick);
   }
@@ -162,11 +163,14 @@ export function buildSlider(base: Base, stationId: string) {
     track,
     handle,
     handleMat,
-    set(frac: number) {
+    /** Set the handle to 0..1; the lit fill runs from the zero point to the handle. */
+    set(frac: number, color?: string) {
       const x = TRACK.x0 + len * frac;
       handle.position.x = x;
-      fill.scale.x = Math.max(0.0001, len * frac);
-      fill.position.x = TRACK.x0 + (len * frac) / 2;
+      const a = Math.min(frac, zeroFrac), b = Math.max(frac, zeroFrac);
+      fill.scale.x = Math.max(0.0001, len * (b - a));
+      fill.position.x = TRACK.x0 + len * (a + b) / 2;
+      if (color) (fill.material as THREE.MeshBasicMaterial).color.set(color);
     },
     /** Convert a world point on the track to 0..1. */
     fracFromWorld(p: THREE.Vector3) {
@@ -200,7 +204,12 @@ export function drawReadout(
     g.fillStyle = subColor;
     g.font = '700 40px system-ui, sans-serif';
     g.textAlign = 'center';
-    g.fillText(sub, W / 2, 170);
+    const tw = g.measureText(sub).width, maxW = W - 40;
+    g.save();
+    g.translate(W / 2, 170);
+    if (tw > maxW) g.scale(maxW / tw, 1);
+    g.fillText(sub, 0, 0);
+    g.restore();
   }
   g.shadowBlur = 0;
 }

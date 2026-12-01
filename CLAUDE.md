@@ -10,7 +10,8 @@ Web-based 3D first-person game about balancing electricity production and consum
 - **Interaction:** aim the crosshair at a slider, hold the mouse button and drag sideways (camera look freezes while dragging). Scroll = ±0.5 MW. Set points snap to 0.5 MW.
 - **Language:** Swedish first. All strings live in `src/i18n/sv.ts`, structured so English can be added like in Autolab.
 - **Look:** simple but not boxy. Soft rounded shapes and a matte "3D-printed exhibition model" palette. Placeholder models are generated in code with the same footprint that Blender GLBs will use later.
-- **Hydro model:** water must visibly go reservoir → dam → penstock → *through* the turbine → tailrace. The old GLB in `assets/` was rejected because the turbine sat beside the water.
+- **No hydro, no cable:** the goal is an island that runs on its own (Åland without the cable to Sweden). Hydro was replaced by **hydrogen** (Vätgas), a two-way station the player controls with a centre-zero slider: right = fuel cell (+, produces), left = electrolyser (−, consumes). The model reads left to right: water → electrolyser → H₂ tank (with a level bar) → fuel cell (with vapour), and balls in the pipes show the flow direction. The old hydro GLB in `assets/` is unused.
+- **Island techs follow the lab:** later missions add the lab's technologies as new stations (heat pumps as flexible load, resistive dump load, diesel reserve with CO₂, maybe the cable as a "cable broken" scenario). To be planned.
 - **Hosting:** GitHub Pages now (workflow on push to `main`), the user's own Linux server later. Vite `base: './'`, so the same `dist/` works anywhere as static files.
 - **Graphics quality:** Auto/Snabb/Skarp (Auto/Fast/Sharp) like Autolab. Auto lowers the resolution on slow machines.
 
@@ -20,11 +21,12 @@ Web-based 3D first-person game about balancing electricity production and consum
 - Shortage: what exists is shared proportionally (or hospital first, as a setting). The rest is "undelivered" and shown blinking yellow.
 - Frequency is driven by **production − demand**, so a shortage also pulls frequency below 50 Hz: df/dt = ΔP/(2·H·S)·f0 − D·(f − f0), with H = 4 s, S = 100 MVA, D = 0.65, clamped to 47–53 Hz. Voltage is about ±1 V per MW of mismatch, with a lag.
 - Balanced = |production − demand| ≤ 0.5 MW.
+- Hydrogen: slider −30…+30 MW. Tank 600 MWh (energy content), starts at 400. Electrolyser efficiency 65 %, fuel cell 55 %, so about 36 % comes back. Fuel cell output counts as station production. The electrolyser counts as demand and takes its power before consumers.
 - Battery: ±20 MW, 0–40 MWh. The player can connect or disconnect it at any time, including in mission 1. When connected it acts as an automatic buffer (mode 'auto'): it covers the mismatch between station production and demand within its limits. `stationProductionMW` and `stationMismatchMW` ignore the battery. Mission 1's goals use those, so the battery can't complete the mission for the player.
 
 ## Stations
 
-Wind 60 MW, Solar 35 MW, Hydro 30 MW, Biopower 30 MW, Housing 45 MW, Factory 45 MW, Hospital 10 MW, Battery ±20 MW / 40 MWh (a connect switch, not a slider).
+Wind 60 MW, Solar 35 MW, Biopower 30 MW, Hydrogen −30…+30 MW (tank 600 MWh), Housing 45 MW, Factory 45 MW, Hospital 10 MW, Battery ±20 MW / 40 MWh (a connect switch, not a slider).
 
 ## Missions
 

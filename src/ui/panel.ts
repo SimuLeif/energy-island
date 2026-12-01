@@ -78,7 +78,7 @@ export class GamePanel {
       }
     }
     const set = (k: string, v: string) => ($<HTMLElement>(`[data-k=${k}]`, this.el).textContent = v);
-    const missing = s.demandMW - s.deliveredMW - Math.max(0, -s.battery.powerMW);
+    const missing = s.undelivered.housing + s.undelivered.factory + s.undelivered.hospital;
     set('prod', `${fmt(s.productionMW)} MW`);
     set('deliv', `${fmt(s.deliveredMW)} MW`);
     set('miss', `${fmt(Math.max(0, missing))} MW`);

@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { GridState } from '../sim/grid';
+import { H2_CAPACITY_MWH } from '../sim/stations';
 import { MAT, windowMaterial } from '../scene/materials';
 import { fbm } from '../scene/noise';
 import { MODEL_AREA, rounded } from './base';
@@ -159,147 +160,139 @@ function solar(): StationModel {
   };
 }
 
-// ------------------------------------------------------------------ hydro
-// Water path, readable from the front: reservoir behind a dam (left/back),
-// a penstock pipe down into the turbine house, through the turbine (visible
-// behind glass), and out through the tailrace channel.
-function hydro(): StationModel {
+// ------------------------------------------------------------------ hydrogen
+// Read left to right: water tank -> electrolyser (uses electricity) ->
+// hydrogen tank -> fuel cell (makes electricity, lets out water vapour).
+// Small balls in the pipes show which way the hydrogen moves.
+function labelTexture(text: string, bg: string, fg: string, w = 320, h = 64, font = '700 46px system-ui, sans-serif') {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const x = c.getContext('2d')!;
+  x.fillStyle = bg; x.fillRect(0, 0, w, h);
+  x.fillStyle = fg; x.font = font; x.textAlign = 'center'; x.textBaseline = 'middle';
+  // shrink the text horizontally if it is wider than the label
+  const tw = x.measureText(text).width, maxW = w * 0.92;
+  x.save();
+  x.translate(w / 2, h / 2 + 2);
+  if (tw > maxW) x.scale(maxW / tw, 1);
+  x.fillText(text, 0, 0);
+  x.restore();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function hydrogen(): StationModel {
   const g = new THREE.Group();
-  g.add(grassPatch(1.72, 0.86, -0.2));
+  g.add(grassPatch());
+  const label = (text: string, w: number, h: number, x: number, y: number, z: number, bg = '#f1efe9', fg = '#3a4148') => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: labelTexture(text, bg, fg), roughness: 0.8 }));
+    m.position.set(x, y, z);
+    g.add(m);
+  };
 
-  // Grassy mound holding the reservoir lake (left, back). Lathe profile
-  // with a raised rim and a hollow on top for the water.
-  const RC = new THREE.Vector3(-0.5, 0, -0.3); // reservoir centre
-  const mound = new THREE.LatheGeometry([
-    new THREE.Vector2(0.0, 0.34), new THREE.Vector2(0.3, 0.34), new THREE.Vector2(0.35, 0.4),
-    new THREE.Vector2(0.39, 0.4), new THREE.Vector2(0.5, 0.25), new THREE.Vector2(0.6, 0.06), new THREE.Vector2(0.64, 0),
-  ], 40);
-  const mp = mound.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < mp.count; i++) {
-    const x = mp.getX(i), z = mp.getZ(i), r = Math.hypot(x, z);
-    if (r < 0.2) continue;
-    const n = 0.92 + fbm(x * 5 + 3, z * 5, 3) * 0.16;
-    mp.setXYZ(i, x * n, mp.getY(i), z * n);
-  }
-  mound.computeVertexNormals();
-  const moundMesh = mesh(mound, MAT.grass, RC.x, Y, RC.z);
-  moundMesh.scale.set(0.9, 1, 0.72);
-  g.add(moundMesh);
-  for (const [dx, dz, sc] of [[-0.3, 0.2, 0.08], [-0.05, 0.28, 0.06], [-0.4, -0.05, 0.07]] as const) {
-    g.add(mesh(new THREE.IcosahedronGeometry(sc, 2).scale(1.3, 0.7, 1), MAT.rock, RC.x + dx, Y + 0.05, RC.z + dz));
-  }
+  // Water supply.
+  g.add(mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.26, 24), new THREE.MeshStandardMaterial({ color: '#5aa7d6', roughness: 0.4 }), -0.74, Y + 0.17, -0.48));
+  g.add(mesh(new THREE.SphereGeometry(0.08, 24, 8, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.4, 1), new THREE.MeshStandardMaterial({ color: '#5aa7d6', roughness: 0.4 }), -0.74, Y + 0.3, -0.48));
+  const waterPipe = new THREE.CatmullRomCurve3([new THREE.Vector3(-0.68, Y + 0.08, -0.42), new THREE.Vector3(-0.66, Y + 0.08, -0.34), new THREE.Vector3(-0.62, Y + 0.08, -0.3)]);
+  g.add(mesh(new THREE.TubeGeometry(waterPipe, 8, 0.014, 8), new THREE.MeshStandardMaterial({ color: '#3b86c4' })));
 
-  // Reservoir water.
-  const waterTex = makeWaterTexture();
-  const resMat = new THREE.MeshStandardMaterial({ color: '#4a9cc0', roughness: 0.1, metalness: 0.1, map: waterTex });
-  const reservoir = new THREE.Mesh(new THREE.CircleGeometry(0.33, 40).rotateX(-Math.PI / 2), resMat);
-  reservoir.scale.set(0.9, 1, 0.72);
-  reservoir.position.set(RC.x, Y + 0.38, RC.z);
-  g.add(reservoir);
+  // Electrolyser cabinet with a visible cell stack.
+  const ex = -0.46, ez = -0.24;
+  g.add(rounded(0.36, 0.3, 0.32, 0.015, MAT.white).translateX(ex).translateY(Y + 0.19).translateZ(ez));
+  g.add(mesh(new THREE.BoxGeometry(0.362, 0.03, 0.322), new THREE.MeshStandardMaterial({ color: '#e08a2c' }), ex, Y + 0.3, ez));
+  for (let i = 0; i < 9; i++) g.add(mesh(new THREE.BoxGeometry(0.012, 0.15, 0.03), MAT.steel, ex - 0.12 + i * 0.03, Y + 0.16, ez + 0.165));
+  label('ELEKTROLYS', 0.3, 0.06, ex, Y + 0.27, ez + 0.162);
+  const elLed = new THREE.MeshBasicMaterial({ color: '#3a2a1a', toneMapped: false });
+  g.add(mesh(new THREE.SphereGeometry(0.014, 10, 8), elLed, ex + 0.14, Y + 0.08, ez + 0.165));
 
-  // Dam wall: a curved concrete arch on the reservoir's right edge, facing the turbine house.
-  const damMat = MAT.concrete.clone();
-  damMat.side = THREE.DoubleSide;
-  const dam = mesh(new THREE.CylinderGeometry(0.33, 0.33, 0.44, 32, 1, true, Math.PI * 0.3, Math.PI * 0.4), damMat, RC.x, Y + 0.22, RC.z);
-  dam.scale.set(0.95, 1, 0.75);
-  g.add(dam);
-  g.add(mesh(new THREE.BoxGeometry(0.04, 0.025, 0.34), MAT.concrete, RC.x + 0.31, Y + 0.45, RC.z)); // crest
+  // Hydrogen tank: a white horizontal capsule on two saddles, with a level bar.
+  const tx = 0.05, tz = -0.32, ty = Y + 0.22;
+  const tank = mesh(new THREE.CapsuleGeometry(0.13, 0.46, 8, 24).rotateZ(Math.PI / 2), MAT.white, tx, ty, tz);
+  g.add(tank);
+  for (const sx of [-0.17, 0.17]) g.add(mesh(new RoundedBoxGeometry(0.06, 0.12, 0.22, 2, 0.01), MAT.darkSteel, tx + sx, Y + 0.08, tz));
+  label('H₂', 0.12, 0.08, tx - 0.2, ty + 0.02, tz + 0.132, '#f1efe9', '#2a6db0');
+  const barBack = mesh(new THREE.BoxGeometry(0.34, 0.035, 0.01), MAT.track, tx + 0.06, ty - 0.03, tz + 0.128);
+  barBack.rotation.x = -0.15;
+  g.add(barBack);
+  const levelMat = new THREE.MeshBasicMaterial({ color: '#4fd1ff', toneMapped: false });
+  const level = new THREE.Mesh(new THREE.BoxGeometry(1, 0.025, 0.012), levelMat);
+  level.position.set(tx + 0.06, ty - 0.03, tz + 0.133);
+  level.rotation.x = -0.15;
+  g.add(level);
 
-  // Turbine house (right), glass front facing the player.
-  const hx = 0.36, hz = -0.2, hw = 0.6, hd = 0.5, hh = 0.42;
-  const houseMat = MAT.white;
-  g.add(mesh(new RoundedBoxGeometry(hw, 0.04, hd, 2, 0.01), MAT.concrete, hx, Y + 0.02, hz)); // floor
-  g.add(mesh(new RoundedBoxGeometry(0.04, hh, hd, 2, 0.01), houseMat, hx + hw / 2 - 0.02, Y + hh / 2, hz)); // right wall
-  g.add(mesh(new RoundedBoxGeometry(hw, hh, 0.04, 2, 0.01), houseMat, hx, Y + hh / 2, hz - hd / 2 + 0.02)); // back wall
-  g.add(mesh(new RoundedBoxGeometry(0.04, hh, hd, 2, 0.01), houseMat, hx - hw / 2 + 0.02, Y + hh / 2, hz)); // left wall
-  g.add(mesh(new RoundedBoxGeometry(hw + 0.08, 0.035, hd + 0.08, 2, 0.012), MAT.roofGray, hx, Y + hh + 0.017, hz)); // roof
-  const glass = new THREE.Mesh(new THREE.PlaneGeometry(hw - 0.08, hh - 0.04),
-    new THREE.MeshStandardMaterial({ color: '#cfe8f0', transparent: true, opacity: 0.22, roughness: 0.05 }));
-  glass.position.set(hx, Y + hh / 2 + 0.01, hz + hd / 2 - 0.01);
-  g.add(glass);
-  for (const fx of [-1, 0, 1]) g.add(mesh(new THREE.BoxGeometry(0.015, hh - 0.04, 0.015), MAT.darkSteel, hx + fx * (hw / 2 - 0.04), Y + hh / 2 + 0.01, hz + hd / 2 - 0.01));
+  // Fuel cell cabinet with exhaust (water vapour).
+  const fx = 0.58, fz = -0.24;
+  g.add(rounded(0.34, 0.28, 0.3, 0.015, MAT.offWhite).translateX(fx).translateY(Y + 0.18).translateZ(fz));
+  g.add(mesh(new THREE.BoxGeometry(0.342, 0.03, 0.302), new THREE.MeshStandardMaterial({ color: '#3fa463' }), fx, Y + 0.28, fz));
+  label('BRÄNSLECELL', 0.3, 0.06, fx, Y + 0.24, fz + 0.152);
+  for (let i = 0; i < 4; i++) g.add(mesh(new THREE.BoxGeometry(0.22, 0.012, 0.01), MAT.darkSteel, fx, Y + 0.1 + i * 0.03, fz + 0.152));
+  const fcLed = new THREE.MeshBasicMaterial({ color: '#1c2a1c', toneMapped: false });
+  g.add(mesh(new THREE.SphereGeometry(0.014, 10, 8), fcLed, fx + 0.13, Y + 0.24, fz + 0.155));
+  const exhaustTop = new THREE.Vector3(fx + 0.08, Y + 0.48, fz - 0.06);
+  g.add(mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.16, 10), MAT.steel, exhaustTop.x, Y + 0.4, exhaustTop.z));
 
-  // Penstock: from the bottom of the dam down into the turbine's spiral casing.
-  const turbineC = new THREE.Vector3(hx - 0.04, Y + 0.13, hz + 0.02);
-  const pen = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-0.17, Y + 0.33, -0.3),
-    new THREE.Vector3(-0.08, Y + 0.27, -0.27),
-    new THREE.Vector3(0.02, Y + 0.16, -0.16),
-    new THREE.Vector3(turbineC.x - 0.12, turbineC.y, turbineC.z - 0.1),
+  // Hydrogen pipes: electrolyser -> tank -> fuel cell.
+  const pipeMat = new THREE.MeshStandardMaterial({ color: '#e7c94a', roughness: 0.5 });
+  const inPipe = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(ex + 0.18, Y + 0.26, ez - 0.06), new THREE.Vector3(ex + 0.26, Y + 0.32, ez - 0.07),
+    new THREE.Vector3(tx - 0.3, ty + 0.06, tz), new THREE.Vector3(tx - 0.26, ty, tz),
   ]);
-  g.add(mesh(new THREE.TubeGeometry(pen, 32, 0.035, 14), MAT.steel));
-  for (const t of [0.2, 0.45, 0.7]) {
-    const p = pen.getPoint(t), tan = pen.getTangent(t);
-    const ring = mesh(new THREE.TorusGeometry(0.04, 0.008, 8, 16), MAT.darkSteel, p.x, p.y, p.z);
-    ring.lookAt(p.clone().add(tan));
-    g.add(ring);
-  }
-  // Spiral casing (snail) around the runner, fed by the penstock.
-  const casing = mesh(new THREE.TorusGeometry(0.09, 0.035, 12, 32, Math.PI * 1.7), MAT.steel, turbineC.x, turbineC.y, turbineC.z);
-  casing.rotation.x = Math.PI / 2;
-  casing.rotation.z = Math.PI * 0.55;
-  g.add(casing);
-  // Runner (spins with output), visible in the middle of the casing.
-  const runner = new THREE.Group();
-  runner.position.copy(turbineC);
-  g.add(runner);
-  const runnerMat = new THREE.MeshStandardMaterial({ color: '#d4a64a', roughness: 0.35, metalness: 0.6 });
-  runner.add(mesh(new THREE.CylinderGeometry(0.025, 0.035, 0.05, 16), runnerMat));
+  const outPipe = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(tx + 0.26, ty, tz), new THREE.Vector3(tx + 0.31, ty + 0.06, tz),
+    new THREE.Vector3(fx - 0.24, Y + 0.3, fz - 0.07), new THREE.Vector3(fx - 0.17, Y + 0.24, fz - 0.06),
+  ]);
+  g.add(mesh(new THREE.TubeGeometry(inPipe, 24, 0.016, 8), pipeMat));
+  g.add(mesh(new THREE.TubeGeometry(outPipe, 24, 0.016, 8), pipeMat));
+  const ballMat = new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false });
+  const balls = (curve: THREE.Curve<THREE.Vector3>) => [0, 1, 2, 3].map(() => {
+    const b = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 6), ballMat);
+    b.visible = false;
+    g.add(b);
+    return { b, curve };
+  });
+  const inBalls = balls(inPipe), outBalls = balls(outPipe);
+
+  // Water vapour puffs from the fuel cell.
+  const puffs: { m: THREE.Mesh; age: number }[] = [];
   for (let i = 0; i < 8; i++) {
-    const b = mesh(new THREE.BoxGeometry(0.05, 0.04, 0.008), runnerMat);
-    const a = (i / 8) * Math.PI * 2;
-    b.position.set(Math.cos(a) * 0.04, 0, Math.sin(a) * 0.04);
-    b.rotation.y = -a + 0.5;
-    runner.add(b);
+    const m = new THREE.Mesh(new THREE.IcosahedronGeometry(0.035, 2), new THREE.MeshStandardMaterial({ color: '#ffffff', transparent: true, opacity: 0, depthWrite: false }));
+    m.visible = false;
+    g.add(m);
+    puffs.push({ m, age: 99 });
   }
-  // Shaft up to the generator.
-  g.add(mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.12, 10), MAT.darkSteel, turbineC.x, turbineC.y + 0.08, turbineC.z));
-  const gen = mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.09, 24), new THREE.MeshStandardMaterial({ color: '#2f7d8c', roughness: 0.5, metalness: 0.3 }), turbineC.x, turbineC.y + 0.18, turbineC.z);
-  g.add(gen);
-  const genTop = mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.02, 16), runnerMat, turbineC.x, turbineC.y + 0.235, turbineC.z);
-  g.add(genTop);
-  // Draft tube: water leaves under the turbine toward the tailrace.
-  g.add(mesh(new THREE.CylinderGeometry(0.045, 0.06, 0.07, 16), MAT.darkSteel, turbineC.x, turbineC.y - 0.07, turbineC.z));
+  let flowT = 0, spawn = 0;
 
-  // Tailrace channel from under the house out to the right edge.
-  const chanMat = MAT.concrete;
-  g.add(mesh(new THREE.BoxGeometry(0.5, 0.05, 0.16), chanMat, 0.62, Y + 0.025, 0.12));
-  for (const sz of [-1, 1]) g.add(mesh(new THREE.BoxGeometry(0.5, 0.06, 0.02), chanMat, 0.62, Y + 0.05, 0.12 + sz * 0.08));
-  const outMat = new THREE.MeshStandardMaterial({ color: '#4a9cc0', roughness: 0.1, metalness: 0.1, map: waterTex.clone() });
-  outMat.map!.needsUpdate = true;
-  const outflow = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.13).rotateX(-Math.PI / 2), outMat);
-  outflow.position.set(0.62, Y + 0.056, 0.12);
-  g.add(outflow);
-
-  let angle = 0;
   return {
     group: g,
     update: (s, dt) => {
-      const frac = s.output.hydro / 30;
-      angle += dt * frac * 14;
-      runner.rotation.y = angle;
-      genTop.rotation.y = angle;
-      outMat.map!.offset.x -= dt * frac * 0.8;
-      resMat.map!.offset.x += dt * 0.01;
-      outMat.color.set(frac > 0 ? '#4a9cc0' : '#5d8796');
+      const p = s.hydrogen.powerMW;
+      const frac = Math.min(1, Math.abs(p) / 30);
+      const tankFrac = s.hydrogen.tankMWh / H2_CAPACITY_MWH;
+      level.scale.x = Math.max(0.0001, 0.32 * tankFrac);
+      level.position.x = tx + 0.06 - 0.16 + 0.16 * tankFrac;
+      elLed.color.set(p < -0.05 ? '#ffae3a' : '#3a2a1a');
+      fcLed.color.set(p > 0.05 ? '#5dff8a' : '#1c2a1c');
+      flowT += dt * (0.3 + frac * 0.8);
+      const show = (list: typeof inBalls, on: boolean) => list.forEach(({ b, curve }, i) => {
+        b.visible = on;
+        if (on) b.position.copy(curve.getPointAt((flowT + i / list.length) % 1));
+      });
+      show(inBalls, p < -0.05);
+      show(outBalls, p > 0.05);
+      spawn += dt * (p > 0.05 ? 1 + frac * 4 : 0);
+      for (const f of puffs) {
+        if (f.age > 2.5 && spawn >= 1) { spawn -= 1; f.age = 0; f.m.position.copy(exhaustTop); f.m.visible = true; }
+        if (f.age <= 2.5) {
+          f.age += dt;
+          f.m.position.y += dt * 0.2;
+          f.m.scale.setScalar(1 + f.age * 1.4);
+          (f.m.material as THREE.MeshStandardMaterial).opacity = 0.5 * (1 - f.age / 2.5);
+        } else f.m.visible = false;
+      }
+      if (spawn > 2) spawn = 2;
     },
   };
-}
-
-function makeWaterTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 128; c.height = 64;
-  const x = c.getContext('2d')!;
-  x.fillStyle = '#4b9fc4'; x.fillRect(0, 0, 128, 64);
-  x.strokeStyle = 'rgba(220,245,255,0.55)'; x.lineWidth = 2;
-  for (let i = 0; i < 10; i++) {
-    const yy = (i * 37) % 64, xx = (i * 53) % 128;
-    x.beginPath(); x.moveTo(xx, yy); x.quadraticCurveTo(xx + 10, yy - 3, xx + 22, yy); x.stroke();
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  return t;
 }
 
 // ------------------------------------------------------------------ bio
@@ -510,4 +503,4 @@ function battery(): StationModel {
   };
 }
 
-export const MODEL_BUILDERS = { wind, solar, hydro, bio, housing, factory, hospital, battery };
+export const MODEL_BUILDERS = { wind, solar, hydrogen, bio, housing, factory, hospital, battery };

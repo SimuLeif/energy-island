@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { GridState } from '../sim/grid';
-import { STATIONS, type ConsumerId, type StationId } from '../sim/stations';
+import { STATIONS, type ConsumerId, type SliderId, type StationId } from '../sim/stations';
 import { fmt, t } from '../i18n/sv';
 import { contactShadow } from '../scene/world';
 import { facingOutward, type Placement } from '../scene/layout';
@@ -62,9 +62,11 @@ export function buildStation(p: Placement, groundY: number): StationView {
 
   if (p.id === 'battery') return batteryStation(p.id, group, base, model, anchor, obstacles);
 
-  const slider = buildSlider(base, p.id);
-  const id = p.id as Exclude<StationId, 'battery'>;
+  const id = p.id as SliderId;
+  const min = spec.minMW ?? 0, range = spec.maxMW - min;
+  const slider = buildSlider(base, p.id, -min / range);
   const isConsumer = spec.kind === 'consumption';
+  const isHydrogen = id === 'hydrogen';
   let hover = false;
 
   return {
@@ -73,12 +75,22 @@ export function buildStation(p: Placement, groundY: number): StationView {
     anchor,
     obstacles,
     interactables: [slider.handle, slider.track],
-    mwFromHit: (pt) => Math.round(slider.fracFromWorld(pt) * spec.maxMW * 2) / 2,
+    mwFromHit: (pt) => Math.round((min + slider.fracFromWorld(pt) * range) * 2) / 2,
     setHover: (on) => (hover = on),
     update: (s, dt, time) => {
       const sp = s.setpoint[id];
-      slider.set(sp / spec.maxMW);
+      slider.set((sp - min) / range, isHydrogen ? (sp < 0 ? '#ffb04a' : '#6dff9a') : undefined);
       slider.handleMat.emissiveIntensity = hover ? 0.6 : 0;
+      if (isHydrogen) {
+        const p = s.hydrogen.powerMW;
+        const mode = p > 0.05 ? t.hydrogen.fuelCell : p < -0.05 ? t.hydrogen.electrolyser : t.hydrogen.idle;
+        const sub = `${mode} · ${t.hydrogen.tank} ${fmt(s.hydrogen.tankMWh, 0)} MWh`;
+        const main = `${sp > 0 ? '+' : sp < 0 ? '−' : ''}${fmt(Math.abs(sp))}`;
+        base.display.draw(`${sp}|${sub}`, (g, W, H) =>
+          drawReadout(g, W, H, main, 'MW', sub, '#9fd8ff', sp < 0 ? '#ffb04a' : '#6dff9a'));
+        model.update(s, dt, time);
+        return;
+      }
       const short = isConsumer ? s.undelivered[id as ConsumerId] : 0;
       const sub = isConsumer && short > 0.05 ? `${t.panel.missing.toLowerCase()} ${fmt(short)} MW` : undefined;
       const blink = sub && Math.floor(time * 2.5) % 2 === 0;

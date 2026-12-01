@@ -111,7 +111,7 @@ export function buildFlows(anchors: Record<StationId, THREE.Vector3>, panelRadiu
   const prod: Partial<Record<ProducerId, Strip>> = {};
   const delivered: Partial<Record<ConsumerId, Strip>> = {};
   const missing: Partial<Record<ConsumerId, Strip>> = {};
-  let battery: Strip | null = null;
+  const storage: Partial<Record<'battery' | 'hydrogen', Strip>> = {};
 
   const panelPoint = (from: THREE.Vector3) => {
     const d = new THREE.Vector3(from.x, 0, from.z).normalize().multiplyScalar(panelRadius);
@@ -135,8 +135,9 @@ export function buildFlows(anchors: Record<StationId, THREE.Vector3>, panelRadiu
       missing[id as ConsumerId] = m;
       group.add(d.mesh, m.mesh);
     } else {
-      battery = new Strip(groundCurve(a, panelPoint(a), bend), 0.16, 0);
-      group.add(battery.mesh);
+      const st = new Strip(groundCurve(a, panelPoint(a), bend), 0.2, 0);
+      storage[id as 'battery' | 'hydrogen'] = st;
+      group.add(st.mesh);
     }
   });
 
@@ -154,10 +155,13 @@ export function buildFlows(anchors: Record<StationId, THREE.Vector3>, panelRadiu
         delivered[id]!.set(ORANGE, d > 0.05 ? 0.35 + 0.65 * Math.min(1, d / 20) : 0, speedFor(d), false, time);
         missing[id]!.set(YELLOW, m > 0.05 ? 1 : 0, 0, true, time);
       }
-      if (battery) {
-        const p = s.battery.powerMW;
-        (battery as Strip).set(p >= 0 ? BLUE : BLUE, Math.abs(p) > 0.05 ? 0.8 : 0, p >= 0 ? speedFor(p) : -speedFor(-p), false, time);
-      }
+      // Storage: + flows into the grid, - flows from the grid into the store.
+      const flow = (st: Strip | undefined, p: number, inColor: THREE.Color, outColor: THREE.Color) => {
+        st?.set(p >= 0 ? inColor : outColor, Math.abs(p) > 0.05 ? 0.35 + 0.65 * Math.min(1, Math.abs(p) / 20) : 0,
+          p >= 0 ? speedFor(p) : -speedFor(-p), false, time);
+      };
+      flow(storage.battery, s.battery.powerMW, BLUE, BLUE);
+      flow(storage.hydrogen, s.hydrogen.powerMW, GREEN, ORANGE);
     },
   };
 }

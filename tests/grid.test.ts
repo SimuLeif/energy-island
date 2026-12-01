@@ -91,6 +91,50 @@ describe('grid simulation', () => {
     expect(s.balanced).toBe(false);
   });
 
+  it('hydrogen fuel cell produces and empties the tank', () => {
+    const s = createGrid();
+    setSetpoint(s, 'hydrogen', 10);
+    setSetpoint(s, 'housing', 10);
+    run(s, 2);
+    expect(s.hydrogen.powerMW).toBe(10);
+    expect(s.delivered.housing).toBeCloseTo(10);
+    expect(s.stationProductionMW).toBeCloseTo(10);
+    expect(s.hydrogen.tankMWh).toBeLessThan(400);
+  });
+
+  it('electrolyser consumes and fills the tank, with losses both ways', () => {
+    const s = createGrid({ hydrogen: { tankMWh: 100 } });
+    setSetpoint(s, 'hydrogen', -50); // clamped to -30
+    setSetpoint(s, 'wind', 30);
+    // one simulated hour in one step
+    step(s, 3600);
+    expect(s.hydrogen.powerMW).toBe(-30);
+    expect(s.demandMW).toBeCloseTo(30);
+    expect(s.hydrogen.tankMWh).toBeCloseTo(100 + 30 * 0.65);
+    // run the fuel cell for an hour: 30 MWh of electricity needs 30 / 0.55 MWh of hydrogen
+    setSetpoint(s, 'hydrogen', 30);
+    setSetpoint(s, 'wind', 0);
+    step(s, 3600);
+    expect(s.hydrogen.tankMWh).toBeCloseTo(100 + 30 * 0.65 - 30 / 0.55);
+  });
+
+  it('empty tank gives no fuel cell power', () => {
+    const s = createGrid({ hydrogen: { tankMWh: 0 } });
+    setSetpoint(s, 'hydrogen', 20);
+    run(s, 1);
+    expect(s.hydrogen.powerMW).toBe(0);
+  });
+
+  it('electrolyser takes power before consumers in a shortage', () => {
+    const s = createGrid();
+    setSetpoint(s, 'hydrogen', -10);
+    setSetpoint(s, 'housing', 10);
+    setSetpoint(s, 'wind', 10);
+    run(s, 1);
+    expect(s.delivered.housing).toBeCloseTo(0);
+    expect(s.balanced).toBe(false);
+  });
+
   it('disconnected battery does nothing', () => {
     const s = createGrid({ battery: { connected: false, setpointMW: 20 } });
     run(s, 1);

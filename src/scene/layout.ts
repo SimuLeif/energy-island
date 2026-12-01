@@ -28,7 +28,7 @@ const ring = (id: StationId, deg: number): Placement => {
 
 export const PLACEMENTS: Placement[] = [
   ring('bio', -22.5),
-  ring('hydro', -67.5),
+  ring('hydrogen', -67.5),
   ring('solar', -112.5),
   ring('wind', -157.5),
   ring('battery', 22.5),
