@@ -1,0 +1,40 @@
+# Energy Island
+
+Web-based 3D first-person game about balancing electricity production and consumption on an island, for Ålands energilabb at Högskolan på Åland. It follows the **Autolab** concept by a colleague (permission given to reuse their code freely): a calm digital twin with missions, a chapter before each mission, automatic goal checklists, and later certificates. No stress and no game-over.
+
+## Decisions (agreed with the user)
+
+- **Stack:** Vite + TypeScript + plain Three.js. No React. HTML/CSS for the left panel and overlays. Vitest for the simulation.
+- **Movement:** first person is the main mode, desktop with keyboard and mouse. Eye height 1.65 m, walk 2 m/s, Shift to run. The player stays inside the park and can't walk through stations.
+- **Interaction:** aim the crosshair at a slider, hold the mouse button and drag sideways (camera look freezes while dragging). Scroll = ±0.5 MW. Set points snap to 0.5 MW.
+- **Language:** Swedish first. All strings live in `src/i18n/sv.ts`, structured so English can be added like in Autolab.
+- **Look:** simple but not boxy. Soft rounded shapes and a matte "3D-printed exhibition model" palette. Placeholder models are generated in code with the same footprint that Blender GLBs will use later.
+- **Hydro model:** water must visibly go reservoir → dam → penstock → *through* the turbine → tailrace. The old GLB in `assets/` was rejected because the turbine sat beside the water.
+- **Hosting:** GitHub Pages now (workflow on push to `main`), the user's own Linux server later. Vite `base: './'`, so the same `dist/` works anywhere as static files.
+- **Graphics quality:** Auto/Snabb/Skarp (Auto/Fast/Sharp) like Autolab. Auto lowers the resolution on slow machines.
+
+## Simulation (`src/sim/`, no rendering imports)
+
+- Fixed 20 Hz tick. Production follows set points (weather limits come in later missions).
+- Shortage: what exists is shared proportionally (or hospital first, as a setting). The rest is "undelivered" and shown blinking yellow.
+- Frequency is driven by **production − demand**, so a shortage also pulls frequency below 50 Hz: df/dt = ΔP/(2·H·S)·f0 − D·(f − f0), with H = 4 s, S = 100 MVA, D = 0.65, clamped to 47–53 Hz. Voltage is about ±1 V per MW of mismatch, with a lag.
+- Balanced = |production − demand| ≤ 0.5 MW.
+- Battery: ±20 MW, 0–40 MWh. Present but locked (disconnected) in mission 1.
+
+## Stations
+
+Wind 60 MW, Solar 35 MW, Hydro 30 MW, Biopower 30 MW, Housing 45 MW, Factory 45 MW, Hospital 10 MW, Battery ±20 MW / 40 MWh (a connect switch, not a slider).
+
+## Missions
+
+Mission 1, "Tänd bostäderna" ("Light up the housing"), is built. A full mission progression is still to be planned with the user. Candidates: reading the grid panel, overproduction, shortage and priority, weather-limited wind and solar, the battery as a buffer, a full day on the island, free play.
+
+## Future (don't block)
+
+Certificate with the student's name (like Autolab), English UI, sounds, Blender GLB models, Web Serial link to the physical table model, saving progress.
+
+## Working conventions
+
+- The user has limited programming experience. Explain changes in plain language ("what you'll see when you play").
+- Keep `npm run build` and `npm test` green.
+- Prefer small, playable increments. Check visuals with Playwright screenshots (headless Chromium renders WebGL).

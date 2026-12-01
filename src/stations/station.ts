@@ -1,0 +1,115 @@
+// One station = plinth + control panel (slider or battery switch) + model.
+
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import type { GridState } from '../sim/grid';
+import { STATIONS, type ConsumerId, type StationId } from '../sim/stations';
+import { fmt, t } from '../i18n/sv';
+import { contactShadow } from '../scene/world';
+import { facingCentre, PLINTH, type Placement } from '../scene/layout';
+import { MAT } from '../scene/materials';
+import { buildBase, buildSlider, drawReadout, type Interactable } from './base';
+import { MODEL_BUILDERS } from './models';
+
+export interface StationView {
+  id: StationId;
+  group: THREE.Group;
+  /** Where the energy line attaches, in world space (on the ground). */
+  anchor: THREE.Vector3;
+  /** Meshes the crosshair can hit. */
+  interactables: THREE.Object3D[];
+  /** Convert a hit on the track to a set point in MW (sliders only). */
+  mwFromHit?: (p: THREE.Vector3) => number;
+  setHover: (on: boolean) => void;
+  update: (s: GridState, dt: number, time: number) => void;
+}
+
+export function buildStation(p: Placement, groundY: number): StationView {
+  const spec = STATIONS[p.id];
+  const name = t.stations[p.id];
+  const base = buildBase(name);
+  const model = MODEL_BUILDERS[p.id]();
+  base.group.add(model.group);
+
+  const group = new THREE.Group();
+  group.add(base.group);
+  const shadow = contactShadow(PLINTH.w + 1.2, PLINTH.d + 1.2, 0.5);
+  shadow.position.y = 0.015;
+  group.add(shadow);
+  group.position.set(p.x, groundY, p.z);
+  group.rotation.y = facingCentre(p);
+  group.updateMatrixWorld(true);
+  const anchor = base.group.localToWorld(base.anchorLocal.clone());
+
+  if (p.id === 'battery') return batteryStation(p.id, group, base, model, anchor);
+
+  const slider = buildSlider(base, p.id);
+  const id = p.id as Exclude<StationId, 'battery'>;
+  const isConsumer = spec.kind === 'consumption';
+  let hover = false;
+
+  return {
+    id: p.id,
+    group,
+    anchor,
+    interactables: [slider.handle, slider.track],
+    mwFromHit: (pt) => Math.round(slider.fracFromWorld(pt) * spec.maxMW * 2) / 2,
+    setHover: (on) => (hover = on),
+    update: (s, dt, time) => {
+      const sp = s.setpoint[id];
+      slider.set(sp / spec.maxMW);
+      slider.handleMat.emissiveIntensity = hover ? 0.6 : 0;
+      const short = isConsumer ? s.undelivered[id as ConsumerId] : 0;
+      const sub = isConsumer && short > 0.05 ? `${t.panel.missing.toLowerCase()} ${fmt(short)} MW` : undefined;
+      const blink = sub && Math.floor(time * 2.5) % 2 === 0;
+      base.display.draw(`${sp.toFixed(1)}|${sub}|${blink}`, (g, W, H) =>
+        drawReadout(g, W, H, fmt(sp), 'MW', sub, blink ? '#ffe04a' : '#8a7a2a', isConsumer ? '#ffb04a' : '#6dff9a'));
+      model.update(s, dt, time);
+    },
+  };
+}
+
+function batteryStation(
+  id: StationId, group: THREE.Group, base: ReturnType<typeof buildBase>,
+  model: ReturnType<(typeof MODEL_BUILDERS)['battery']>, anchor: THREE.Vector3,
+): StationView {
+  // A connect/disconnect toggle on the panel (no slider).
+  const plate = new THREE.Mesh(new RoundedBoxGeometry(0.34, 0.02, 0.2, 2, 0.008), MAT.track);
+  plate.position.set(-0.45, 0.02, 0);
+  base.panel.add(plate);
+  const leverPivot = new THREE.Group();
+  leverPivot.position.set(-0.45, 0.03, 0);
+  base.panel.add(leverPivot);
+  const leverMat = MAT.red.clone();
+  leverMat.emissive = new THREE.Color('#ff7a5a');
+  leverMat.emissiveIntensity = 0;
+  const lever = new THREE.Mesh(new RoundedBoxGeometry(0.06, 0.12, 0.06, 2, 0.02), leverMat);
+  lever.position.y = 0.06;
+  leverPivot.add(lever);
+  lever.userData.interact = { stationId: id, role: 'switch' } satisfies Interactable;
+  plate.userData.interact = { stationId: id, role: 'switch' } satisfies Interactable;
+  const lamp = new THREE.MeshBasicMaterial({ color: '#552222', toneMapped: false });
+  const lampMesh = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 8), lamp);
+  lampMesh.position.set(-0.17, 0.03, 0);
+  base.panel.add(lampMesh);
+  let hover = false;
+
+  return {
+    id,
+    group,
+    anchor,
+    interactables: [lever, plate],
+    setHover: (on) => (hover = on),
+    update: (s, dt, time) => {
+      const on = s.battery.connected;
+      leverPivot.rotation.x = on ? -0.5 : 0.5;
+      leverMat.emissiveIntensity = hover ? 0.5 : 0;
+      lamp.color.set(on ? '#4dff7a' : '#ff4a3a');
+      const soc = s.battery.socMWh;
+      const key = `${soc.toFixed(1)}|${on}`;
+      base.display.draw(key, (g, W, H) =>
+        drawReadout(g, W, H, fmt(soc), 'MWh', on ? t.battery.connected : t.battery.disconnected, on ? '#6dff9a' : '#ff8a6a', '#7fd0ff'));
+      model.update(s, dt, time);
+    },
+  };
+}
