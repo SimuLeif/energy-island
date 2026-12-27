@@ -53,7 +53,7 @@ for (const p of PLACEMENTS) {
 const gridPanel = buildGridPanel(heightAt(0, 0));
 scene.add(gridPanel.group);
 const anchors = Object.fromEntries([...stations].map(([id, v]) => [id, v.anchor])) as Record<StationId, THREE.Vector3>;
-const flows = buildFlows(anchors, gridPanel.radius);
+const flows = buildFlows(anchors, 1.4);
 scene.add(flows.group);
 
 let interactables: THREE.Object3D[] = [];
@@ -115,6 +115,7 @@ const drawLevel = (): DrawLevel =>
 
 function applyQuality() {
   picture.setEffects(drawLevel().effects);
+  world.setDensity(quality === 'fast' ? 0.35 : 1);
   renderer.shadowMap.enabled = quality !== 'fast';
   scene.traverse((o) => { if ((o as THREE.Mesh).material) ((o as THREE.Mesh).material as THREE.Material).needsUpdate = true; });
   resize();

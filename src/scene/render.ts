@@ -29,6 +29,16 @@ export function buildPicture(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
   ao.blendIntensity = 0.85;
   ao.updateGtaoMaterial({ radius: 0.45, distanceExponent: 1.4, thickness: 1, scale: 1.15, samples: 12, distanceFallOff: 1, screenSpaceRadius: false });
   ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 5, radiusExponent: 1.5, rings: 2, samples: 12 });
+  // Leave out what cannot throw soft corner shadows: smoke, glass, light strips,
+  // and everything marked noShading (grass, sea). Also saves a lot of drawing.
+  const inner = ao as unknown as { _overrideVisibility: () => void; _visibilityCache: THREE.Object3D[] };
+  inner._overrideVisibility = () => scene.traverse((o) => {
+    if (!o.visible) return;
+    const mat = (o as THREE.Mesh).material as THREE.Material | undefined;
+    if (!mat || !((o as THREE.Sprite).isSprite || o.userData.noShading || mat.transparent)) return;
+    o.visible = false;
+    inner._visibilityCache.push(o);
+  });
   composer.addPass(ao);
 
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.32, 0.55, 1.05);

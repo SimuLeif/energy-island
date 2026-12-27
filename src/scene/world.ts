@@ -2,15 +2,17 @@
 // trees, rocks and grass. Everything is generated in code.
 
 import * as THREE from 'three';
-import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { MAT } from './materials';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fbm, rng } from './noise';
-import { PARK_RADIUS, PATHS, PLACEMENTS } from './layout';
+import { PARK_RADIUS, PATHS } from './layout';
+import { buildLife } from './life';
+import { buildNature } from './nature';
+import { daylight } from './smoke';
 import type { Light } from '../missions/types';
 
 /** Low afternoon sun from the south-east, behind you as you enter the park. */
 export const SUN_DIR = new THREE.Vector3(0.5, 0.52, 0.72).normalize();
-const SEA_LEVEL = -0.9;
+export const SEA_LEVEL = -0.9;
 
 // ---------------------------------------------------------------- terrain
 function distToSegment(px: number, pz: number, a: [number, number], b: [number, number]) {
@@ -118,17 +120,34 @@ function buildTerrain(): THREE.Mesh {
 }
 
 // ---------------------------------------------------------------- sea
+/** Picture of the ground's height, so the sea knows where it is shallow. */
+function heightMap(size: number, n = 256): THREE.DataTexture {
+  const data = new Uint8Array(n * n);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const h = heightAt(((i + 0.5) / n - 0.5) * size, ((j + 0.5) / n - 0.5) * size);
+    data[j * n + i] = THREE.MathUtils.clamp((h - SEA_LEVEL + 2.5) / 3, 0, 1) * 255; // -2.5 .. +0.5 m around the surface
+  }
+  const t = new THREE.DataTexture(data, n, n, THREE.RedFormat);
+  t.minFilter = t.magFilter = THREE.LinearFilter;
+  t.needsUpdate = true;
+  return t;
+}
+
 function buildSea(): { mesh: THREE.Mesh; mat: THREE.ShaderMaterial; update: (t: number) => void } {
   const geo = new THREE.PlaneGeometry(1400, 1400, 1, 1);
   geo.rotateX(-Math.PI / 2);
+  const MAP = 110;
   const mat = new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
       uSun: { value: SUN_DIR.clone() },
-      uDeep: { value: new THREE.Color('#1f5f80') },
-      uShallow: { value: new THREE.Color('#3e8fa6') },
+      uSunColor: { value: new THREE.Color('#ffe2b0') },
+      uDeep: { value: new THREE.Color('#1d6485') },
+      uShallow: { value: new THREE.Color('#3fa39b') },
       uSky: { value: new THREE.Color('#d6e8f1') },
+      uTop: { value: new THREE.Color('#3f83cf') },
       uLight: { value: 1 },
+      uHeight: { value: heightMap(MAP) },
     },
     vertexShader: /* glsl */ `
       varying vec3 vWorld;
@@ -138,173 +157,116 @@ function buildSea(): { mesh: THREE.Mesh; mat: THREE.ShaderMaterial; update: (t: 
         gl_Position = projectionMatrix * viewMatrix * w;
       }`,
     fragmentShader: /* glsl */ `
-      uniform float uTime, uLight; uniform vec3 uSun, uDeep, uShallow, uSky;
+      uniform float uTime, uLight; uniform vec3 uSun, uSunColor, uDeep, uShallow, uSky, uTop; uniform sampler2D uHeight;
       varying vec3 vWorld;
-      vec2 wave(vec2 p, vec2 d, float f, float s) {
-        float ph = dot(p, d) * f + uTime * s;
-        return d * cos(ph) * f;
+      float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float noise(vec2 p) {
+        vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+      }
+      // slope of one wave train
+      vec2 wave(vec2 p, float angle, float length_, float speed, float steep) {
+        vec2 d = vec2(cos(angle), sin(angle));
+        float k = 6.2832 / length_;
+        return d * steep * cos(dot(p, d) * k + uTime * speed * sqrt(k) * 1.6);
       }
       void main() {
         vec2 p = vWorld.xz;
-        vec2 g = wave(p, normalize(vec2(1.0, 0.3)), 0.35, 1.1) * 0.05
-               + wave(p, normalize(vec2(-0.4, 1.0)), 0.6, 1.6) * 0.035
-               + wave(p, normalize(vec2(0.8, -0.7)), 1.3, 2.3) * 0.02
-               + wave(p, normalize(vec2(-1.0, -0.2)), 2.7, 3.1) * 0.012;
+        float dist = length(p - cameraPosition.xz);
+        vec2 q = p + 0.7 * vec2(noise(p * 0.21 + uTime * 0.05), noise(p * 0.21 + 40.0 - uTime * 0.04));
+        // small waves fade out in the distance, where they would only flicker
+        float near = 1.0 - smoothstep(18.0, 90.0, dist), mid = 1.0 - smoothstep(60.0, 260.0, dist);
+        vec2 g = wave(q, 1.9, 13.0, 1.0, 0.026) + wave(q, 1.2, 8.3, 1.0, 0.026) + wave(q, 2.6, 5.1, 1.0, 0.03) * mid;
+        g += (wave(q, 0.6, 2.7, 1.0, 0.045) + wave(q, 2.2, 1.9, 1.0, 0.045) + wave(q, 1.5, 1.3, 1.1, 0.045)) * mid;
+        g += (wave(q, 3.0, 0.83, 1.2, 0.05) + wave(q, 0.9, 0.57, 1.2, 0.045)) * near;
         vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
         vec3 v = normalize(cameraPosition - vWorld);
-        float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
-        float dist = length(vWorld.xz - cameraPosition.xz);
-        vec3 col = mix(uShallow, uDeep, smoothstep(30.0, 140.0, dist)) * uLight;
-        col = mix(col, uSky, clamp(fres * 0.85, 0.0, 1.0));
-        vec3 h = normalize(uSun + v);
-        float spec = pow(max(dot(n, h), 0.0), 220.0) * 1.6;
-        col += vec3(1.0, 0.95, 0.85) * spec * uLight;
-        col = mix(col, uSky, smoothstep(120.0, 650.0, dist));
+
+        // depth from the island's own ground
+        vec2 uv = p / ${MAP.toFixed(1)} + 0.5;
+        float inside = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
+        float depth = mix(2.5, 2.5 - texture2D(uHeight, uv).r * 3.0, inside);
+        vec3 body = mix(uShallow, uDeep, smoothstep(0.1, 2.3, depth));
+        body = mix(body, vec3(0.62, 0.66, 0.46), (1.0 - smoothstep(0.0, 0.55, depth)) * 0.55); // the sand shows through
+        body += vec3(0.02, 0.07, 0.06) * (g.x + g.y) * 4.0; // light through the wave crests
+
+        float fres = 0.03 + 0.97 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+        vec3 refl = reflect(-v, n);
+        vec3 sky = mix(uSky, uTop, pow(max(refl.y, 0.0), 0.5));
+        vec3 col = mix(body * uLight, sky, clamp(fres, 0.0, 0.92));
+        float glint = pow(max(dot(refl, uSun), 0.0), 260.0) * 3.5 + pow(max(dot(refl, uSun), 0.0), 40.0) * 0.12;
+        col += uSunColor * glint * uLight;
+
+        // waves that roll in and break along the shore
+        float ragged = noise(p * 1.6 + uTime * 0.12) * 0.5 + noise(p * 5.0 - uTime * 0.2) * 0.5;
+        float roll = fract(depth * 1.15 + uTime * 0.11 + noise(p * 0.18) * 0.8);
+        float line = smoothstep(0.72, 0.95, roll) * smoothstep(1.0, 0.96, roll) * (1.0 - smoothstep(0.25, 0.95, depth));
+        float edge = 1.0 - smoothstep(0.0, 0.13 + 0.05 * sin(uTime * 0.7 + p.x * 0.4), depth);
+        float foam = clamp(line * smoothstep(0.35, 0.65, ragged) * 1.1 + edge * smoothstep(0.2, 0.6, ragged), 0.0, 1.0);
+        col = mix(col, vec3(0.95, 0.97, 0.96) * (0.12 + 0.88 * uLight), foam * 0.85 * inside);
+
+        col = mix(col, uSky, smoothstep(110.0, 620.0, dist) * 0.92);
         gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>
       }`,
   });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.y = SEA_LEVEL;
+  mesh.userData.noShading = true;
   return { mesh, mat, update: (t) => (mat.uniforms.uTime.value = t) };
 }
 
 // ---------------------------------------------------------------- distant islands
+/** Low granite islands with pine woods, seen across the water. */
 function buildIslands(): THREE.Group {
   const g = new THREE.Group();
   const r = rng(7);
-  const mat = new THREE.MeshStandardMaterial({ color: '#557a55', roughness: 1, flatShading: false });
-  const rockMat = new THREE.MeshStandardMaterial({ color: '#8f857c', roughness: 1 });
-  for (let i = 0; i < 9; i++) {
-    const a = -Math.PI * 0.75 + (i / 8) * Math.PI * 1.5 + (r() - 0.5) * 0.2; // mostly north/east/west
-    const d = 90 + r() * 160;
-    const geo = new THREE.SphereGeometry(1, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2);
+  const granite = new THREE.Color('#b39c8c'), heath = new THREE.Color('#6b8350'), c = new THREE.Color();
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
+  const trees: THREE.Matrix4[] = [];
+  const o = new THREE.Object3D();
+  for (let i = 0; i < 13; i++) {
+    const a = -Math.PI * 0.8 + (i / 12) * Math.PI * 1.6 + (r() - 0.5) * 0.18; // open sea all around, except behind the park
+    const d = 105 + r() * 190, w = 16 + r() * 34, l = w * (0.35 + r() * 0.35), h = 2.6 + r() * 4;
+    const turn = r() * Math.PI, cx = Math.sin(a) * d, cz = -Math.cos(a) * d;
+    const n = 46;
+    const geo = new THREE.PlaneGeometry(2, 2, n, n).rotateX(-Math.PI / 2);
     const p = geo.attributes.position as THREE.BufferAttribute;
+    const colors = new Float32Array(p.count * 3);
+    const top = (x: number, z: number) => {
+      const edge = 1 - Math.hypot(x, z) * (1.05 + 0.5 * (fbm(x * 2 + i * 9, z * 2, 3) - 0.5));
+      return edge <= 0 ? -2 : h * Math.sqrt(edge) * (0.45 + 0.9 * fbm(x * 3 + i * 5, z * 3 + 2, 4)) - 0.5;
+    };
     for (let k = 0; k < p.count; k++) {
-      const x = p.getX(k), z = p.getZ(k), y = p.getY(k);
-      const n = fbm(x * 2 + i * 10, z * 2, 3);
-      p.setY(k, y * (0.6 + n * 0.9));
+      const y = top(p.getX(k), p.getZ(k));
+      c.copy(granite).lerp(heath, THREE.MathUtils.smoothstep(y, 0.7, 1.9)).multiplyScalar(0.85 + 0.3 * fbm(p.getX(k) * 9, p.getZ(k) * 9, 2));
+      colors.set([c.r, c.g, c.b], k * 3);
+      p.setXYZ(k, p.getX(k) * w, y, p.getZ(k) * l);
     }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
     const isl = new THREE.Mesh(geo, mat);
-    const w = 10 + r() * 30;
-    isl.scale.set(w, 2 + r() * 5, w * (0.35 + r() * 0.4));
-    isl.position.set(Math.sin(a) * d, SEA_LEVEL - 0.4, -Math.cos(a) * d);
-    isl.rotation.y = r() * Math.PI;
+    isl.position.set(cx, SEA_LEVEL, cz);
+    isl.rotation.y = turn;
+    isl.updateMatrix();
     g.add(isl);
-    const shore = new THREE.Mesh(new THREE.CylinderGeometry(1.03, 1.08, 0.08, 24), rockMat);
-    shore.scale.set(w, 6, isl.scale.z);
-    shore.position.copy(isl.position).setY(SEA_LEVEL - 0.05);
-    shore.rotation.y = isl.rotation.y;
-    g.add(shore);
+    for (let t = 0, tries = 0; t < w * 3 && tries < 900; tries++) {
+      const x = (r() * 2 - 1) * 0.85, z = (r() * 2 - 1) * 0.85, y = top(x, z);
+      if (y < 1.1 || fbm(x * 4 + i, z * 4, 2) < 0.42) continue;
+      const s = 0.7 + r() * 0.8;
+      o.position.set(x * w, y - 0.2, z * l);
+      o.scale.set(s, s * (0.9 + r() * 0.5), s);
+      o.updateMatrix();
+      trees.push(new THREE.Matrix4().multiplyMatrices(isl.matrix, o.matrix));
+      t++;
+    }
   }
-  return g;
-}
-
-// ---------------------------------------------------------------- vegetation & rocks
-function isFree(x: number, z: number, margin: number): boolean {
-  if (pathDistance(x, z) < 1.2 + margin) return false;
-  if (Math.hypot(x, z) < 2.5 + margin) return false;
-  for (const p of PLACEMENTS) if (Math.hypot(x - p.x, z - p.z) < 2.9 + margin) return false;
-  return true;
-}
-
-function scatter(count: number, seed: number, minR: number, maxR: number, margin: number, aboveSea = 0.2) {
-  const r = rng(seed);
-  const out: { x: number; z: number; y: number; s: number; rot: number }[] = [];
-  let tries = 0;
-  while (out.length < count && tries++ < count * 40) {
-    const a = r() * Math.PI * 2, d = minR + Math.sqrt(r()) * (maxR - minR);
-    const x = Math.sin(a) * d, z = Math.cos(a) * d;
-    const y = heightAt(x, z);
-    if (y < SEA_LEVEL + aboveSea) continue;
-    if (!isFree(x, z, margin)) continue;
-    out.push({ x, z, y, s: 0.7 + r() * 0.6, rot: r() * Math.PI * 2 });
-  }
-  return out;
-}
-
-function instanced(geo: THREE.BufferGeometry, mat: THREE.Material, items: { x: number; y: number; z: number; s: number; rot: number }[], yOffset = 0, shadows = true) {
-  const m = new THREE.InstancedMesh(geo, mat, items.length);
-  const o = new THREE.Object3D();
-  items.forEach((it, i) => {
-    o.position.set(it.x, it.y + yOffset * it.s, it.z);
-    o.rotation.set(0, it.rot, 0);
-    o.scale.setScalar(it.s);
-    o.updateMatrix();
-    m.setMatrixAt(i, o.matrix);
-  });
-  m.castShadow = shadows;
-  m.receiveShadow = true;
-  return m;
-}
-
-/** Smooth, organic blob: merge vertices (for smooth normals) and push them in/out with noise. */
-export function lumpy(geo: THREE.BufferGeometry, amount: number, seed: number): THREE.BufferGeometry {
-  geo.deleteAttribute('normal');
-  geo.deleteAttribute('uv');
-  const g = mergeVertices(geo);
-  const p = g.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    const n = 1 + (fbm(x * 2.2 + seed, y * 2.2 + z * 1.7, 3) - 0.5) * amount;
-    p.setXYZ(i, x * n, y * n, z * n);
-  }
-  g.computeVertexNormals();
-  return g;
-}
-
-function buildVegetation(): THREE.Group {
-  const g = new THREE.Group();
-
-  // Pines: stacked soft cones.
-  const pineGeo = mergeGeometries([
-    new THREE.ConeGeometry(1.5, 2.6, 10).translate(0, 2.4, 0),
-    new THREE.ConeGeometry(1.2, 2.2, 10).translate(0, 3.6, 0),
-    new THREE.ConeGeometry(0.85, 1.8, 10).translate(0, 4.7, 0),
-  ])!;
-  const pines = scatter(55, 11, PARK_RADIUS + 1.5, 36, 0.5, 0.6);
-  g.add(instanced(new THREE.CylinderGeometry(0.14, 0.2, 1.6, 8).translate(0, 0.8, 0), MAT.trunk, pines));
-  g.add(instanced(pineGeo, MAT.pine, pines));
-
-  // Leafy trees (birch-like): lumpy rounded crowns.
-  const crown = lumpy(new THREE.IcosahedronGeometry(1.25, 4), 0.45, 3).translate(0, 3.1, 0);
-  const crown2 = lumpy(new THREE.IcosahedronGeometry(0.9, 4), 0.5, 9).translate(0.6, 3.9, 0.2);
-  const leafy = scatter(30, 23, PARK_RADIUS - 2, 30, 0.9, 0.6);
-  g.add(instanced(new THREE.CylinderGeometry(0.09, 0.14, 3.2, 8).translate(0, 1.6, 0), MAT.birchTrunk, leafy));
-  g.add(instanced(mergeGeometries([crown, crown2])!, MAT.leaf, leafy));
-
-  // Bushes inside and around the park.
-  const bushes = scatter(70, 31, 3, PARK_RADIUS + 6, 0.2, 0.3);
-  g.add(instanced(lumpy(new THREE.IcosahedronGeometry(0.55, 3), 0.5, 4).scale(1, 0.7, 1).translate(0, 0.25, 0), MAT.leaf2, bushes));
-
-  // Granite rocks: some in the park, many along the shore.
-  const rockGeo = lumpy(new THREE.IcosahedronGeometry(0.7, 3), 0.7, 1).scale(1.3, 0.55, 1);
-  const parkRocks = scatter(10, 41, 4, PARK_RADIUS - 1, 0.6, 0.1).map((r) => ({ ...r, s: r.s * 0.55 }));
-  const shoreRocks = scatter(90, 43, 22, 40, 0, -1.2);
-  g.add(instanced(rockGeo, MAT.rockRed, [...parkRocks, ...shoreRocks], 0.05));
-
-  // Grass tufts and flowers (no shadows, cheap).
-  const tuftGeo = mergeGeometries([0, 1, 2, 3, 4, 5, 6].map((i) => {
-    const b = new THREE.ConeGeometry(0.012, 0.16 + (i % 3) * 0.05, 3);
-    b.translate(0, 0.08, 0);
-    b.rotateZ((i - 3) * 0.12);
-    return b.translate(Math.cos(i * 2.1) * 0.05, 0, Math.sin(i * 2.1) * 0.05);
-  }))!;
-  const tufts = scatter(1600, 51, 1.5, PARK_RADIUS + 8, -0.6, 0.3);
-  g.add(instanced(tuftGeo, new THREE.MeshStandardMaterial({ color: '#6f9c48', roughness: 1 }), tufts, 0, false));
-  // Lupines: a stem with a tapering spike of small blossoms, in three colours.
-  const spike = mergeGeometries([
-    new THREE.CylinderGeometry(0.008, 0.01, 0.3, 5).translate(0, 0.15, 0),
-    ...[0, 1, 2, 3, 4, 5].map((i) => new THREE.SphereGeometry(0.03 - i * 0.004, 7, 5).translate(0, 0.2 + i * 0.035, 0)),
-  ].map((x) => { x.deleteAttribute('uv'); return x; }))!;
-  ['#8b6fc4', '#d785b8', '#efe9f4'].forEach((col, i) => {
-    const items = scatter(45, 61 + i, 3, PARK_RADIUS + 6, -0.3, 0.3);
-    g.add(instanced(spike, new THREE.MeshStandardMaterial({ color: col, roughness: 0.9 }), items, 0, false));
-  });
-  const daisies = scatter(300, 71, 1.5, PARK_RADIUS + 4, -0.5, 0.3);
-  g.add(instanced(new THREE.SphereGeometry(0.03, 6, 4).scale(1, 0.5, 1).translate(0, 0.1, 0), new THREE.MeshStandardMaterial({ color: '#f4f1e4', roughness: 1 }), daisies, 0, false));
-
+  const pine = mergeGeometries([new THREE.ConeGeometry(1.5, 3.4, 6).translate(0, 2.6, 0), new THREE.ConeGeometry(1.05, 2.8, 6).translate(0, 4.4, 0)])!;
+  const woods = new THREE.InstancedMesh(pine, new THREE.MeshStandardMaterial({ color: '#3f6a48', roughness: 1 }), trees.length);
+  trees.forEach((t, i) => woods.setMatrixAt(i, t));
+  woods.frustumCulled = false;
+  g.traverse((o) => { o.userData.noShading = true; });
+  g.add(woods);
   return g;
 }
 
@@ -320,6 +282,8 @@ export interface World {
   sun: THREE.DirectionalLight;
   /** Change the time of day, smoothly or at once. */
   setLight: (light: Light, atOnce?: boolean) => void;
+  /** Share of the grass and flowers to draw. */
+  setDensity: (share: number) => void;
   update: (time: number, camera: THREE.Camera) => void;
 }
 
@@ -399,7 +363,8 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): W
   const sea = buildSea();
   scene.add(sea.mesh);
   scene.add(buildIslands());
-  scene.add(buildVegetation());
+  const nature = buildNature(scene);
+  const life = buildLife(scene);
 
   let target = LIGHTS.day as (typeof LIGHTS)[Light];
   let last = 0;
@@ -422,18 +387,25 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): W
     sky.uStars.value = num(sky.uStars.value, target.stars);
     (scene.fog as THREE.Fog).color.lerp(c.set(target.fog), k);
     water.uSky.value.copy((scene.fog as THREE.Fog).color);
+    water.uTop.value.copy(sky.uTop.value);
+    water.uSunColor.value.copy(sun.color);
+    daylight.value = num(daylight.value, target.sea);
     water.uLight.value = num(water.uLight.value, target.sea);
   };
 
   return {
     sun,
+    setDensity: nature.setDensity,
     setLight: (light, atOnce) => {
       target = LIGHTS[light];
       if (atOnce) blend(1);
     },
     update: (time) => {
+      const dt = Math.max(0, time - last);
       sea.update(time);
-      blend(Math.min(1, Math.max(0, time - last) * 0.6));
+      nature.update(time);
+      life(time, dt);
+      blend(Math.min(1, dt * 0.6));
       last = time;
     },
   };

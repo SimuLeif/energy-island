@@ -3,15 +3,16 @@
 // Analog needles point straight up at 50 Hz and 230 V.
 
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { GridState } from '../sim/grid';
 import { fmt, t } from '../i18n/sv';
-import { MAT } from '../scene/materials';
 import { contactShadow } from '../scene/world';
 import { drawGauge } from './gauge';
 import { inBalance, NEEDLE_OK_HZ } from '../missions/runner';
 import type { Look } from '../missions/types';
 import { crispTexture } from '../scene/render';
+import { daylight } from '../scene/smoke';
+import { loadModel } from '../stations/glb';
+import towerUrl from '../models/tower.glb?url';
 
 // Big and high enough to read from the stations (8-9 m away) above the models.
 const FACE_W = 2.6, FACE_H = 2.1, FACE_Y = 2.85;
@@ -60,42 +61,16 @@ export function buildGridPanel(groundY: number): GridPanel {
     face.position.set(0, FACE_Y, -apothem - 0.001);
     face.rotation.y = Math.PI;
     side.add(face);
-    // wooden frame
-    const frameT = 0.1;
-    const fr = (w: number, h: number, x: number, y: number) => {
-      const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, 0.1, 2, 0.02), MAT.wood);
-      m.position.set(x, y, -apothem + 0.02);
-      m.castShadow = true;
-      side.add(m);
-    };
-    fr(FACE_W + frameT * 2, frameT, 0, FACE_Y + FACE_H / 2 + frameT / 2);
-    fr(FACE_W + frameT * 2, frameT, 0, FACE_Y - FACE_H / 2 - frameT / 2);
-    fr(frameT, FACE_H, -FACE_W / 2 - frameT / 2, FACE_Y);
-    fr(frameT, FACE_H, FACE_W / 2 + frameT / 2, FACE_Y);
   }
-  // body behind the faces (a prism whose flat sides line up with the faces)
-  const corner = (inner: number) => inner / Math.cos(Math.PI / SIDES);
-  const prismTurn = FACE_OFFSET - Math.PI / SIDES; // CylinderGeometry already has faces between its vertices
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(corner(apothem - 0.04), corner(apothem - 0.04), FACE_H + 0.1, SIDES, 1), MAT.woodDark);
-  body.rotation.y = prismTurn;
-  body.position.y = FACE_Y;
-  group.add(body);
-  // roof cap
-  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.05, corner(apothem + 0.1), 0.3, SIDES, 1), MAT.roofGray);
-  cap.rotation.y = prismTurn;
-  cap.position.y = FACE_Y + FACE_H / 2 + 0.22;
-  cap.castShadow = true;
-  group.add(cap);
-  // centre post and stone foot
-  const post = new THREE.Mesh(new RoundedBoxGeometry(0.6, FACE_Y - FACE_H / 2, 0.6, 2, 0.04), MAT.woodDark);
-  post.rotation.y = Math.PI / 4;
-  post.position.y = (FACE_Y - FACE_H / 2) / 2;
-  post.castShadow = true;
-  group.add(post);
-  const foot = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.35, 0.14, 32), MAT.concrete);
-  foot.position.y = 0.07;
-  foot.receiveShadow = true;
-  group.add(foot);
+  // The tower itself: stone base, timber column, frames, shingle roof, weather vane.
+  let vane: THREE.Object3D | null = null, lamp: THREE.MeshStandardMaterial | null = null;
+  loadModel(towerUrl).then((m) => {
+    m.root.rotation.y = FACE_OFFSET;
+    group.add(m.root);
+    vane = m.node('vane');
+    lamp = m.materials.lamp;
+    lamp.emissive.set('#ffd9a0');
+  }).catch((e) => console.error('Could not load the tower', e));
   const sh = contactShadow(4.2, 4.2, 0.45);
   sh.position.y = 0.015;
   group.add(sh);
@@ -185,6 +160,8 @@ export function buildGridPanel(groundY: number): GridPanel {
     radius: apothem + 0.35,
     setLook: (l) => { look = l; drawn = ''; },
     update: (s, dt, time) => {
+      if (vane) vane.rotation.y = 0.7 + Math.sin(time * 0.31) * 0.3 + Math.sin(time * 1.3) * 0.05;
+      if (lamp) lamp.emissiveIntensity = 0.4 + (1 - daylight.value) * 3;
       // needles follow with a little lag, like a real moving-coil meter
       const k = Math.min(1, dt * 6);
       hz += (s.frequencyHz - hz) * k;

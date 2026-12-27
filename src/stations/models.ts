@@ -1,501 +1,248 @@
-// Placeholder station models built from soft, rounded shapes.
-// Each is built at table-model size on the ground (y = MODEL_AREA.y) and scaled
-// up by MODEL_SCALE where it is placed,
-// and reacts to the simulation (rotors spin, windows light up, smoke rises).
-// They can later be swapped for Blender GLB models with the same footprint.
+// The eight station models. Shapes come from Blender (assets/blender/*.py);
+// this file makes them react to the simulation: rotors turn, the fire burns,
+// gears run and windows light up.
 
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { GridState } from '../sim/grid';
-import { H2_CAPACITY_MWH } from '../sim/stations';
-import { MAT, windowMaterial } from '../scene/materials';
-import { fbm } from '../scene/noise';
-import { MODEL_AREA, rounded } from './base';
-import { loadModel } from './glb';
+import { H2_CAPACITY_MWH, STATIONS, type ConsumerId } from '../sim/stations';
+import { Smoke } from '../scene/smoke';
+import { loadModel, type Loaded } from './glb';
+import batteryUrl from '../models/battery.glb?url';
+import bioUrl from '../models/bio.glb?url';
+import factoryUrl from '../models/factory.glb?url';
+import hospitalUrl from '../models/hospital.glb?url';
 import housingUrl from '../models/housing.glb?url';
+import hydrogenUrl from '../models/hydrogen.glb?url';
+import solarUrl from '../models/solar.glb?url';
+import windUrl from '../models/wind.glb?url';
 
+type Update = (s: GridState, dt: number, time: number) => void;
 export interface StationModel {
   group: THREE.Group;
-  update: (s: GridState, dt: number, time: number) => void;
+  update: Update;
+}
+type Mats = Loaded['materials'];
+
+/** A station that starts reacting as soon as its model has been loaded. */
+function station(url: string, wire: (m: Loaded, group: THREE.Group) => Update): StationModel {
+  const group = new THREE.Group();
+  let update: Update | null = null;
+  loadModel(url).then((m) => {
+    group.add(m.root);
+    update = wire(m, group);
+  }).catch((e) => console.error('Could not load model', url, e));
+  return { group, update: (s, dt, time) => update?.(s, dt, time) };
 }
 
-const Y = MODEL_AREA.y;
-
-function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0) {
-  const m = new THREE.Mesh(geo, mat);
-  m.position.set(x, y, z);
-  m.castShadow = true;
-  m.receiveShadow = true;
-  return m;
+const WARM = '#ffb552';
+/** Prepare a material that can shine; returns a function that sets how much. */
+function light(mats: Mats, name: string, color = WARM): (power: number, speed?: number) => void {
+  const mat = mats[name];
+  mat.emissive.set(color);
+  mat.emissiveIntensity = 0;
+  return (power, speed = 0.25) => { mat.emissiveIntensity += (power - mat.emissiveIntensity) * speed; };
 }
 
-/** A low grassy base under the model. */
-function grassPatch(w = 1.72, d = 0.86, z = -0.2) {
-  const m = mesh(new RoundedBoxGeometry(w, 0.04, d, 2, 0.015), MAT.grass, 0, Y + 0.02, z);
-  return m;
-}
-
-/** Windows glow with the share of demand that is delivered; flicker if short. */
-function windowGlow(win: THREE.MeshStandardMaterial, s: GridState, id: 'factory' | 'hospital', time: number) {
-  const demand = s.demand[id];
-  const lit = demand > 0.05 ? s.delivered[id] / demand : 0;
-  let k = demand > 0.05 ? 0.25 + 0.75 * Math.min(1, demand / 15) : 0; // more demand -> brighter
-  k *= lit;
-  if (s.undelivered[id] > 0.05) {
-    const flick = Math.sin(time * 23) * Math.sin(time * 7.3) > 0.2 ? 0.25 : 1;
-    k = Math.max(k, 0.08) * flick;
-  }
-  win.emissiveIntensity = k * 2.2;
-}
-
-// ------------------------------------------------------------------ wind
-function wind(): StationModel {
-  const g = new THREE.Group();
-  // grassy hill
-  const hillGeo = new THREE.SphereGeometry(0.75, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2);
-  hillGeo.scale(1.1, 0.22, 0.6);
-  g.add(mesh(hillGeo, MAT.grass, 0, Y, -0.2));
-  const blade = new THREE.Shape();
-  blade.moveTo(-0.012, 0);
-  blade.quadraticCurveTo(-0.05, 0.12, -0.022, 0.72);
-  blade.lineTo(0.004, 0.74);
-  blade.quadraticCurveTo(0.03, 0.3, 0.02, 0);
-  blade.closePath();
-  const bladeGeo = new THREE.ExtrudeGeometry(blade, { depth: 0.012, bevelEnabled: true, bevelSize: 0.004, bevelThickness: 0.004, bevelSegments: 2 });
-  const towerGeo = new THREE.LatheGeometry([
-    new THREE.Vector2(0.055, 0), new THREE.Vector2(0.05, 0.6), new THREE.Vector2(0.032, 1.45), new THREE.Vector2(0, 1.45),
-  ], 24);
-
-  // Three separate turbines, staggered so the blades never touch.
-  const turbines = ([[-0.58, -0.36, 0.64], [0, -0.06, 0.6], [0.58, -0.36, 0.64]] as const).map(([x, z, size], i) => {
-    const one = new THREE.Group();
-    one.position.set(x, Y + (i === 1 ? 0.12 : 0.06), z);
-    one.scale.setScalar(size);
-    g.add(one);
-    one.add(mesh(towerGeo, MAT.white));
-    const head = new THREE.Group();
-    head.position.y = 1.47;
-    one.add(head);
-    head.add(mesh(new THREE.CapsuleGeometry(0.05, 0.18, 6, 16).rotateX(Math.PI / 2), MAT.white, 0, 0, -0.02));
-    const rotor = new THREE.Group();
-    rotor.position.z = 0.13;
-    rotor.rotation.z = i * 0.7;
-    head.add(rotor);
-    rotor.add(mesh(new THREE.SphereGeometry(0.055, 16, 12).scale(1, 1, 1.4), MAT.offWhite));
-    for (let k = 0; k < 3; k++) {
-      const b = mesh(bladeGeo, MAT.white);
-      b.rotation.z = (k * Math.PI * 2) / 3;
-      b.rotation.y = 0.18;
-      rotor.add(b);
-    }
-    return { rotor, speed: 0 };
+/**
+ * Windows in groups that light up one after the other as more power arrives.
+ * Windows that should be lit but get no power flicker weakly.
+ */
+function windows(mats: Mats, id: ConsumerId, stepsMW: number[]): Update {
+  const groups = stepsMW.map((_, i) => {
+    mats[`window_${i}`].envMapIntensity = 1.6;
+    return light(mats, `window_${i}`);
   });
-  return {
-    group: g,
-    update: (s, dt) => turbines.forEach((w, i) => {
-      // speeds up and slows down smoothly; stronger wind turns it faster
-      const wanted = s.turbines[i] ? 0.6 + s.windiness * 3.2 : 0;
-      w.speed += (wanted - w.speed) * Math.min(1, dt * 1.1);
-      w.rotor.rotation.z -= w.speed * dt;
-    }),
+  return (s, _dt, time) => {
+    const flicker = Math.sin(time * 23) * Math.sin(time * 7.3) > 0.2 ? 0.5 : 0.08;
+    groups.forEach((set, i) => set(s.delivered[id] >= stepsMW[i] ? 2.6 : s.demand[id] >= stepsMW[i] ? flicker : 0));
   };
 }
 
-// ------------------------------------------------------------------ solar
-function solar(): StationModel {
-  const g = new THREE.Group();
-  g.add(grassPatch());
-  // cell texture
-  const c = document.createElement('canvas');
-  c.width = 256; c.height = 128;
-  const x = c.getContext('2d')!;
-  x.fillStyle = '#1d3b78'; x.fillRect(0, 0, 256, 128);
-  x.strokeStyle = '#9fb6dd'; x.lineWidth = 2;
-  for (let i = 0; i <= 8; i++) { x.beginPath(); x.moveTo(i * 32, 0); x.lineTo(i * 32, 128); x.stroke(); }
-  for (let j = 0; j <= 4; j++) { x.beginPath(); x.moveTo(0, j * 32); x.lineTo(256, j * 32); x.stroke(); }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  const cellMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.25, metalness: 0.35 });
-  for (const row of [-0.42, -0.02]) {
-    const frame = new THREE.Group();
-    frame.position.set(-0.12, Y + 0.2, row);
-    frame.rotation.x = -0.55;
-    const panel = mesh(new RoundedBoxGeometry(1.3, 0.025, 0.32, 2, 0.006), MAT.steel);
-    frame.add(panel);
-    const cells = new THREE.Mesh(new THREE.PlaneGeometry(1.26, 0.29).rotateX(-Math.PI / 2), cellMat);
-    cells.position.y = 0.014;
-    frame.add(cells);
-    g.add(frame);
-    for (const lx of [-0.55, 0, 0.55]) {
-      g.add(mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.22, 8), MAT.darkSteel, lx - 0.12, Y + 0.13, row + 0.09));
-      g.add(mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.1, 8), MAT.darkSteel, lx - 0.12, Y + 0.08, row - 0.06));
-    }
+/** Speeds up and slows down smoothly. */
+class Spinner {
+  speed = 0;
+  constructor(private part: THREE.Object3D, private axis: 'x' | 'y' | 'z', private ratio = 1) {}
+  update(dt: number, wanted: number) {
+    this.speed += (wanted - this.speed) * Math.min(1, dt * 1.1);
+    this.part.rotation[this.axis] += this.speed * this.ratio * dt;
   }
-  // inverter cabinet with LED
-  g.add(rounded(0.16, 0.24, 0.14, 0.015, MAT.offWhite).translateX(0.72).translateY(Y + 0.16).translateZ(-0.25));
-  const ledMat = new THREE.MeshBasicMaterial({ color: '#2a3a2a' });
-  g.add(mesh(new THREE.SphereGeometry(0.012, 8, 6), ledMat, 0.72, Y + 0.24, -0.177));
-  return {
-    group: g,
-    update: (s) => ledMat.color.set(s.output.solar > 0 ? '#5dff8a' : '#2a3a2a'),
-  };
 }
 
-// ------------------------------------------------------------------ hydrogen
-// Read left to right: water tank -> electrolyser (uses electricity) ->
-// hydrogen tank -> fuel cell (makes electricity, lets out water vapour).
-// Small balls in the pipes show which way the hydrogen moves.
-function labelTexture(text: string, bg: string, fg: string, w = 320, h = 64, font = '700 46px system-ui, sans-serif') {
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  const x = c.getContext('2d')!;
-  x.fillStyle = bg; x.fillRect(0, 0, w, h);
-  x.fillStyle = fg; x.font = font; x.textAlign = 'center'; x.textBaseline = 'middle';
-  // shrink the text horizontally if it is wider than the label
-  const tw = x.measureText(text).width, maxW = w * 0.92;
-  x.save();
-  x.translate(w / 2, h / 2 + 2);
-  if (tw > maxW) x.scale(maxW / tw, 1);
-  x.fillText(text, 0, 0);
-  x.restore();
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-
-function hydrogen(): StationModel {
-  const g = new THREE.Group();
-  g.add(grassPatch());
-  const label = (text: string, w: number, h: number, x: number, y: number, z: number, bg = '#f1efe9', fg = '#3a4148') => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: labelTexture(text, bg, fg), roughness: 0.8 }));
-    m.position.set(x, y, z);
-    g.add(m);
+const wind = () => station(windUrl, (m) => {
+  const rotors = [0, 1, 2].map((i) => new Spinner(m.node(`rotor_${i}`), 'z', -1));
+  const beacon = light(m.materials, 'beacon', '#ff2a1a');
+  return (s, dt, time) => {
+    // stronger wind turns them faster
+    rotors.forEach((r, i) => r.update(dt, s.turbines[i] ? 0.6 + s.windiness * 3.2 : 0));
+    beacon(Math.sin(time * 2.2) > 0.6 ? 3 : 0.1);
   };
+});
 
-  // Water supply.
-  g.add(mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.26, 24), new THREE.MeshStandardMaterial({ color: '#5aa7d6', roughness: 0.4 }), -0.74, Y + 0.17, -0.48));
-  g.add(mesh(new THREE.SphereGeometry(0.08, 24, 8, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.4, 1), new THREE.MeshStandardMaterial({ color: '#5aa7d6', roughness: 0.4 }), -0.74, Y + 0.3, -0.48));
-  const waterPipe = new THREE.CatmullRomCurve3([new THREE.Vector3(-0.68, Y + 0.08, -0.42), new THREE.Vector3(-0.66, Y + 0.08, -0.34), new THREE.Vector3(-0.62, Y + 0.08, -0.3)]);
-  g.add(mesh(new THREE.TubeGeometry(waterPipe, 8, 0.014, 8), new THREE.MeshStandardMaterial({ color: '#3b86c4' })));
+const solar = () => station(solarUrl, (m) => {
+  const led = light(m.materials, 'led', '#4dff7a');
+  m.materials.cell.envMapIntensity = 2.2;
+  return (s) => led(s.output.solar > 0.05 ? 3 : 0);
+});
 
-  // Electrolyser cabinet with a visible cell stack.
-  const ex = -0.46, ez = -0.24;
-  g.add(rounded(0.36, 0.3, 0.32, 0.015, MAT.white).translateX(ex).translateY(Y + 0.19).translateZ(ez));
-  g.add(mesh(new THREE.BoxGeometry(0.362, 0.03, 0.322), new THREE.MeshStandardMaterial({ color: '#e08a2c' }), ex, Y + 0.3, ez));
-  for (let i = 0; i < 9; i++) g.add(mesh(new THREE.BoxGeometry(0.012, 0.15, 0.03), MAT.steel, ex - 0.12 + i * 0.03, Y + 0.16, ez + 0.165));
-  label('ELEKTROLYS', 0.3, 0.06, ex, Y + 0.27, ez + 0.162);
-  const elLed = new THREE.MeshBasicMaterial({ color: '#3a2a1a', toneMapped: false });
-  g.add(mesh(new THREE.SphereGeometry(0.014, 10, 8), elLed, ex + 0.14, Y + 0.08, ez + 0.165));
-
-  // Hydrogen tank: a white horizontal capsule on two saddles, with a level bar.
-  const tx = 0.05, tz = -0.32, ty = Y + 0.22;
-  const tank = mesh(new THREE.CapsuleGeometry(0.13, 0.46, 8, 24).rotateZ(Math.PI / 2), MAT.white, tx, ty, tz);
-  g.add(tank);
-  for (const sx of [-0.17, 0.17]) g.add(mesh(new RoundedBoxGeometry(0.06, 0.12, 0.22, 2, 0.01), MAT.darkSteel, tx + sx, Y + 0.08, tz));
-  label('H₂', 0.12, 0.08, tx - 0.2, ty + 0.02, tz + 0.132, '#f1efe9', '#2a6db0');
-  const barBack = mesh(new THREE.BoxGeometry(0.34, 0.035, 0.01), MAT.track, tx + 0.06, ty - 0.03, tz + 0.128);
-  barBack.rotation.x = -0.15;
-  g.add(barBack);
-  const levelMat = new THREE.MeshBasicMaterial({ color: '#4fd1ff', toneMapped: false });
-  const level = new THREE.Mesh(new THREE.BoxGeometry(1, 0.025, 0.012), levelMat);
-  level.position.set(tx + 0.06, ty - 0.03, tz + 0.133);
-  level.rotation.x = -0.15;
-  g.add(level);
-
-  // Fuel cell cabinet with exhaust (water vapour).
-  const fx = 0.58, fz = -0.24;
-  g.add(rounded(0.34, 0.28, 0.3, 0.015, MAT.offWhite).translateX(fx).translateY(Y + 0.18).translateZ(fz));
-  g.add(mesh(new THREE.BoxGeometry(0.342, 0.03, 0.302), new THREE.MeshStandardMaterial({ color: '#3fa463' }), fx, Y + 0.28, fz));
-  label('BRÄNSLECELL', 0.3, 0.06, fx, Y + 0.24, fz + 0.152);
-  for (let i = 0; i < 4; i++) g.add(mesh(new THREE.BoxGeometry(0.22, 0.012, 0.01), MAT.darkSteel, fx, Y + 0.1 + i * 0.03, fz + 0.152));
-  const fcLed = new THREE.MeshBasicMaterial({ color: '#1c2a1c', toneMapped: false });
-  g.add(mesh(new THREE.SphereGeometry(0.014, 10, 8), fcLed, fx + 0.13, Y + 0.24, fz + 0.155));
-  const exhaustTop = new THREE.Vector3(fx + 0.08, Y + 0.48, fz - 0.06);
-  g.add(mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.16, 10), MAT.steel, exhaustTop.x, Y + 0.4, exhaustTop.z));
-
-  // Hydrogen pipes: electrolyser -> tank -> fuel cell.
-  const pipeMat = new THREE.MeshStandardMaterial({ color: '#e7c94a', roughness: 0.5 });
-  const inPipe = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(ex + 0.18, Y + 0.26, ez - 0.06), new THREE.Vector3(ex + 0.26, Y + 0.32, ez - 0.07),
-    new THREE.Vector3(tx - 0.3, ty + 0.06, tz), new THREE.Vector3(tx - 0.26, ty, tz),
-  ]);
-  const outPipe = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(tx + 0.26, ty, tz), new THREE.Vector3(tx + 0.31, ty + 0.06, tz),
-    new THREE.Vector3(fx - 0.24, Y + 0.3, fz - 0.07), new THREE.Vector3(fx - 0.17, Y + 0.24, fz - 0.06),
-  ]);
-  g.add(mesh(new THREE.TubeGeometry(inPipe, 24, 0.016, 8), pipeMat));
-  g.add(mesh(new THREE.TubeGeometry(outPipe, 24, 0.016, 8), pipeMat));
-  const ballMat = new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false });
-  const balls = (curve: THREE.Curve<THREE.Vector3>) => [0, 1, 2, 3].map(() => {
-    const b = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 6), ballMat);
-    b.visible = false;
-    g.add(b);
-    return { b, curve };
+const bio = () => station(bioUrl, (m, g) => {
+  const fire = light(m.materials, 'fire', '#ff6a18');
+  const office = light(m.materials, 'window_1'), lamp = light(m.materials, 'lamp');
+  const glow = new THREE.PointLight('#ff7a2a', 0, 4, 1.6);
+  glow.position.set(-0.03, 0.2, 0.12);
+  g.add(glow);
+  const smoke = new Smoke(g, new THREE.Vector3(0.29, 0.94, -0.32), { color: '#f1efec', size: 0.3, life: 5, rise: 0.13, count: 22, opacity: 0.75, wind: 0.42 } /* blown aside, so it never hides the tower's needle */);
+  // wood chips riding up the conveyor
+  const from = new THREE.Vector3(-0.355, 0.096, -0.162), to = new THREE.Vector3(-0.06, 0.434, -0.241);
+  const chips = Array.from({ length: 26 }, (_, i) => {
+    const c = new THREE.Mesh(new THREE.BoxGeometry(0.017, 0.007, 0.012), m.materials.chips);
+    c.rotation.set(i * 1.3, i * 2.1, i * 0.7);
+    c.userData.side = ((i * 7) % 5 - 2) * 0.006;
+    c.castShadow = true;
+    g.add(c);
+    return c;
   });
-  const inBalls = balls(inPipe), outBalls = balls(outPipe);
-
-  // Water vapour puffs from the fuel cell.
-  const puffs: { m: THREE.Mesh; age: number }[] = [];
-  for (let i = 0; i < 8; i++) {
-    const m = new THREE.Mesh(new THREE.IcosahedronGeometry(0.035, 2), new THREE.MeshStandardMaterial({ color: '#ffffff', transparent: true, opacity: 0, depthWrite: false }));
-    m.visible = false;
-    g.add(m);
-    puffs.push({ m, age: 99 });
-  }
-  let flowT = 0, spawn = 0;
-
-  return {
-    group: g,
-    update: (s, dt) => {
-      const p = s.hydrogen.powerMW;
-      const frac = Math.min(1, Math.abs(p) / 30);
-      const tankFrac = s.hydrogen.tankMWh / H2_CAPACITY_MWH;
-      level.scale.x = Math.max(0.0001, 0.32 * tankFrac);
-      level.position.x = tx + 0.06 - 0.16 + 0.16 * tankFrac;
-      elLed.color.set(p < -0.05 ? '#ffae3a' : '#3a2a1a');
-      fcLed.color.set(p > 0.05 ? '#5dff8a' : '#1c2a1c');
-      flowT += dt * (0.3 + frac * 0.8);
-      const show = (list: typeof inBalls, on: boolean) => list.forEach(({ b, curve }, i) => {
-        b.visible = on;
-        if (on) b.position.copy(curve.getPointAt((flowT + i / list.length) % 1));
-      });
-      show(inBalls, p < -0.05);
-      show(outBalls, p > 0.05);
-      spawn += dt * (p > 0.05 ? 1 + frac * 4 : 0);
-      for (const f of puffs) {
-        if (f.age > 2.5 && spawn >= 1) { spawn -= 1; f.age = 0; f.m.position.copy(exhaustTop); f.m.visible = true; }
-        if (f.age <= 2.5) {
-          f.age += dt;
-          f.m.position.y += dt * 0.2;
-          f.m.scale.setScalar(1 + f.age * 1.4);
-          (f.m.material as THREE.MeshStandardMaterial).opacity = 0.5 * (1 - f.age / 2.5);
-        } else f.m.visible = false;
-      }
-      if (spawn > 2) spawn = 2;
-    },
+  let ride = 0;
+  return (s, dt, time) => {
+    const f = s.output.bio / STATIONS.bio.maxMW;
+    const flicker = 0.82 + 0.18 * Math.sin(time * 11) * Math.sin(time * 6.1 + 1);
+    fire(f > 0.01 ? (0.9 + 3.2 * f) * flicker : 0, 0.3);
+    glow.intensity = f > 0.01 ? (0.25 + 0.9 * f) * flicker : 0;
+    office(f > 0.01 ? 2.2 : 0);
+    lamp(f > 0.01 ? 1.6 : 0);
+    smoke.update(dt, f);
+    ride += dt * f * 0.55;
+    chips.forEach((c, i) => {
+      const p = (ride + i / chips.length) % 1;
+      c.position.lerpVectors(from, to, p);
+      c.position.z += c.userData.side;
+      c.visible = f > 0.01;
+    });
   };
-}
+});
 
-// ------------------------------------------------------------------ bio
-function bio(): StationModel {
-  const g = new THREE.Group();
-  g.add(grassPatch());
-  // wood chip shed
-  const shed = new THREE.Group();
-  shed.position.set(-0.52, Y, -0.25);
-  g.add(shed);
-  for (const [px, pz] of [[-0.25, -0.2], [0.25, -0.2], [-0.25, 0.2], [0.25, 0.2]]) shed.add(mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.34, 8), MAT.woodDark, px, 0.17, pz));
-  const roof = mesh(new RoundedBoxGeometry(0.62, 0.025, 0.5, 2, 0.008), MAT.wood, 0, 0.35, 0);
-  roof.rotation.x = 0.12;
-  shed.add(roof);
-  const pile = new THREE.SphereGeometry(0.25, 24, 10, 0, Math.PI * 2, 0, Math.PI / 2);
-  const pp = pile.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < pp.count; i++) { const n = 0.85 + fbm(pp.getX(i) * 9, pp.getZ(i) * 9, 2) * 0.3; pp.setY(i, pp.getY(i) * n); }
-  pile.computeVertexNormals();
-  pile.scale(0.95, 0.75, 0.7);
-  shed.add(mesh(pile, MAT.chips, 0, 0.04, 0));
-
-  // digester / silo with dome
-  const silo = mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.34, 32), MAT.bioGreen, 0.02, Y + 0.17 + 0.04, -0.3);
-  g.add(silo);
-  g.add(mesh(new THREE.SphereGeometry(0.2, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.45, 1), MAT.bioGreen, 0.02, Y + 0.38, -0.3));
-  // leaf emblem
-  const leaf = mesh(new THREE.CircleGeometry(0.06, 20).scale(0.6, 1, 1), new THREE.MeshStandardMaterial({ color: '#3f8a3a' }), 0.02, Y + 0.22, -0.098);
-  leaf.rotation.z = 0.6;
-  g.add(leaf);
-
-  // plant building with chimney
-  g.add(rounded(0.38, 0.28, 0.34, 0.015, MAT.offWhite).translateX(0.55).translateY(Y + 0.18).translateZ(-0.25));
-  g.add(mesh(new RoundedBoxGeometry(0.42, 0.03, 0.38, 2, 0.01), MAT.roofGray, 0.55, Y + 0.335, -0.25));
-  const chimneyTop = new THREE.Vector3(0.66, Y + 0.86, -0.33);
-  g.add(mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.55, 16), MAT.steel, 0.66, Y + 0.6, -0.33));
-  g.add(mesh(new THREE.CylinderGeometry(0.047, 0.047, 0.04, 16), MAT.red, 0.66, Y + 0.8, -0.33));
-  // pipe from silo to building
-  g.add(mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.25, 10).rotateZ(Math.PI / 2), MAT.steel, 0.32, Y + 0.25, -0.3));
-
-  // Steam puffs (more output -> more puffs).
-  const puffMat = new THREE.MeshStandardMaterial({ color: '#f4f4f2', transparent: true, opacity: 0.6, roughness: 1, depthWrite: false });
-  const puffs: { m: THREE.Mesh; age: number }[] = [];
-  for (let i = 0; i < 14; i++) {
-    const m = new THREE.Mesh(new THREE.IcosahedronGeometry(0.05, 2), puffMat.clone());
-    m.visible = false;
-    g.add(m);
-    puffs.push({ m, age: 99 });
-  }
-  let spawn = 0;
-  return {
-    group: g,
-    update: (s, dt) => {
-      const frac = s.output.bio / 30;
-      spawn += dt * frac * 6;
-      for (const p of puffs) {
-        if (p.age > 3 && spawn >= 1) {
-          spawn -= 1;
-          p.age = 0;
-          p.m.position.copy(chimneyTop);
-          p.m.visible = true;
-        }
-        if (p.age <= 3) {
-          p.age += dt;
-          p.m.position.y += dt * 0.25;
-          p.m.position.x += dt * 0.06;
-          p.m.scale.setScalar((0.7 + frac * 1.3) * (1 + p.age * 1.6)); // more fire, bigger clouds
-          (p.m.material as THREE.MeshStandardMaterial).opacity = 0.6 * (1 - p.age / 3);
-        } else p.m.visible = false;
-      }
-      if (spawn > 2) spawn = 2;
-    },
-  };
-}
-
-// ------------------------------------------------------------------ housing
-// A small village made in Blender (assets/blender/housing.py). Its windows are
-// split into groups: the more power is delivered, the more windows light up.
-// Windows that should be lit but get no power flicker weakly.
-const WINDOW_STEPS_MW = [0.5, 4, 8, 14, 22, 32];
-
-function housing(): StationModel {
-  const g = new THREE.Group();
-  let mats: Record<string, THREE.MeshStandardMaterial> | null = null;
+const housing = () => station(housingUrl, (m, g) => {
+  for (const [name, mat] of Object.entries(m.materials)) if (name.startsWith('flag_')) mat.side = THREE.DoubleSide;
+  const glass = windows(m.materials, 'housing', [0.5, 4, 8, 14, 22, 32]);
+  const lamp = light(m.materials, 'lamp');
   // Warm light that spills out over the garden; you see it in the evening.
-  const spill = new THREE.PointLight('#ffb561', 0, 8, 1.4);
+  const spill = new THREE.PointLight(WARM, 0, 8, 1.4);
   spill.position.set(0, 0.55, 0.35);
   g.add(spill);
-  loadModel(housingUrl).then((m) => {
-    for (const [name, mat] of Object.entries(m.materials)) {
-      if (name.startsWith('window_') || name === 'lamp') mat.emissive.set('#ffb552');
-      if (name.startsWith('window_')) mat.envMapIntensity = 1.6;
-      if (name.startsWith('flag_')) mat.side = THREE.DoubleSide;
-      mat.emissiveIntensity = 0;
-    }
-    g.add(m.root);
-    mats = m.materials;
-  }).catch((e) => console.error('Could not load the housing model', e));
-
-  return {
-    group: g,
-    update: (s, _dt, time) => {
-      if (!mats) return;
-      const flicker = Math.sin(time * 23) * Math.sin(time * 7.3) > 0.2 ? 0.5 : 0.08;
-      WINDOW_STEPS_MW.forEach((mw, i) => {
-        const on = s.delivered.housing >= mw ? 2.6 : s.demand.housing >= mw ? flicker : 0;
-        const mat = mats![`window_${i}`];
-        mat.emissiveIntensity += (on - mat.emissiveIntensity) * 0.25;
-      });
-      mats.lamp.emissiveIntensity = s.delivered.housing >= 0.5 ? 2 : 0;
-      const light = Math.min(1, s.delivered.housing / 12) * 5;
-      spill.intensity += (light - spill.intensity) * 0.1;
-    },
+  return (s, dt, time) => {
+    glass(s, dt, time);
+    lamp(s.delivered.housing >= 0.5 ? 2 : 0);
+    spill.intensity += (Math.min(1, s.delivered.housing / 12) * 5 - spill.intensity) * 0.1;
   };
-}
+});
 
-// ------------------------------------------------------------------ factory
-function factory(): StationModel {
-  const g = new THREE.Group();
-  g.add(grassPatch());
-  const win = windowMaterial();
-  const fx = -0.08, fz = -0.28, fw = 1.2, fd = 0.46, fh = 0.3;
-  g.add(mesh(new RoundedBoxGeometry(fw, fh, fd, 2, 0.01), MAT.concrete, fx, Y + 0.04 + fh / 2, fz));
-  // sawtooth roof
-  const teeth = 4;
-  for (let i = 0; i < teeth; i++) {
-    const s = new THREE.Shape();
-    const tw = fw / teeth;
-    s.moveTo(0, 0); s.lineTo(tw * 0.75, 0.14); s.lineTo(tw * 0.75, 0); s.closePath();
-    const geo = new THREE.ExtrudeGeometry(s, { depth: fd, bevelEnabled: false });
-    geo.translate(-fw / 2 + i * tw, 0, -fd / 2);
-    g.add(mesh(geo, MAT.roofGray, fx, Y + 0.04 + fh, fz));
-    const glassGeo = new THREE.PlaneGeometry(fd - 0.02, 0.12);
-    const gl = new THREE.Mesh(glassGeo, win);
-    gl.rotation.y = Math.PI / 2;
-    gl.position.set(fx - fw / 2 + i * tw + tw * 0.75 + 0.002, Y + 0.04 + fh + 0.07, fz);
-    g.add(gl);
-  }
-  // window band on the front
-  for (let i = 0; i < 8; i++) g.add(mesh(new THREE.BoxGeometry(0.1, 0.07, 0.01), win, fx - fw / 2 + 0.1 + i * 0.143, Y + 0.24, fz + fd / 2 + 0.004));
-  // loading door
-  g.add(mesh(new THREE.BoxGeometry(0.16, 0.16, 0.01), MAT.darkSteel, fx + 0.35, Y + 0.12, fz + fd / 2 + 0.004));
-  // chimney with red band
-  g.add(mesh(new THREE.CylinderGeometry(0.045, 0.06, 0.75, 16), MAT.concrete, 0.68, Y + 0.415, -0.38));
-  g.add(mesh(new THREE.CylinderGeometry(0.047, 0.047, 0.06, 16), MAT.red, 0.68, Y + 0.72, -0.38));
-  // tanks
-  g.add(mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.18, 20), MAT.steel, 0.68, Y + 0.13, -0.08));
-  return { group: g, update: (s, _dt, time) => windowGlow(win, s, 'factory', time) };
-}
+const factory = () => station(factoryUrl, (m, g) => {
+  const glass = windows(m.materials, 'factory', [0.5, 6, 14, 26]);
+  const glow = light(m.materials, 'glow', '#ff8a3a'), lamp = light(m.materials, 'lamp');
+  // neighbouring gears turn opposite ways, small ones faster
+  const gears = [16, 12, 14].map((teeth, i) => new Spinner(m.node(`gear_${i}`), 'z', (i % 2 ? -1 : 1) * 16 / teeth));
+  const fans = [0, 1].map((i) => new Spinner(m.node(`fan_${i}`), 'y', 9));
+  const smoke = [[0.36, 0.83], [0.5, 0.67]].map(([x, y]) =>
+    new Smoke(g, new THREE.Vector3(x, y, -0.47), { color: '#cfcac4', size: 0.24, life: 4.5, rise: 0.22, count: 12, opacity: 0.6 }));
+  return (s, dt, time) => {
+    glass(s, dt, time);
+    const f = s.delivered.factory / STATIONS.factory.maxMW;
+    for (const w of [...gears, ...fans]) w.update(dt, f > 0.005 ? 0.35 + 1.5 * f : 0);
+    glow(f > 0.005 ? 0.7 + 1.6 * f : 0);
+    lamp(f > 0.005 ? 1.8 : 0);
+    smoke.forEach((k) => k.update(dt, f));
+  };
+});
 
-// ------------------------------------------------------------------ hospital
-function hospital(): StationModel {
-  const g = new THREE.Group();
-  g.add(grassPatch());
-  const win = windowMaterial();
-  const main = new THREE.Group();
-  main.position.set(-0.1, Y + 0.04, -0.3);
-  g.add(main);
-  main.add(mesh(new RoundedBoxGeometry(0.9, 0.42, 0.4, 2, 0.012), MAT.white, 0, 0.21, 0));
-  main.add(mesh(new RoundedBoxGeometry(0.94, 0.03, 0.44, 2, 0.01), MAT.offWhite, 0, 0.43, 0));
-  main.add(mesh(new RoundedBoxGeometry(0.3, 0.16, 0.18, 2, 0.01), MAT.offWhite, 0, 0.08, 0.27)); // entrance
-  main.add(mesh(new RoundedBoxGeometry(0.34, 0.02, 0.22, 2, 0.006), MAT.roofGray, 0, 0.17, 0.28));
-  for (let r = 0; r < 3; r++) for (let i = 0; i < 7; i++) {
-    if (r === 0 && Math.abs(i - 3) < 1) continue;
-    main.add(mesh(new THREE.BoxGeometry(0.07, 0.07, 0.01), win, -0.36 + i * 0.12, 0.08 + r * 0.12, 0.204));
-  }
-  // red cross sign on the roof
-  const cross = new THREE.Group();
-  cross.position.set(0, 0.55, 0.05);
-  main.add(cross);
-  cross.add(mesh(new RoundedBoxGeometry(0.22, 0.22, 0.03, 2, 0.01), MAT.white));
-  cross.add(mesh(new THREE.BoxGeometry(0.16, 0.05, 0.02), MAT.red, 0, 0, 0.015));
-  cross.add(mesh(new THREE.BoxGeometry(0.05, 0.16, 0.02), MAT.red, 0, 0, 0.015));
-  // side wing
-  g.add(mesh(new RoundedBoxGeometry(0.34, 0.26, 0.34, 2, 0.01), MAT.offWhite, 0.62, Y + 0.17, -0.32));
-  for (let i = 0; i < 2; i++) g.add(mesh(new THREE.BoxGeometry(0.07, 0.07, 0.01), win, 0.55 + i * 0.14, Y + 0.2, -0.146));
-  // ambulance-ish little box
-  g.add(rounded(0.16, 0.08, 0.08, 0.012, MAT.white).translateX(0.55).translateY(Y + 0.08).translateZ(0.0));
-  g.add(mesh(new THREE.BoxGeometry(0.162, 0.015, 0.082), MAT.red, 0.55, Y + 0.08, 0.0));
-  return { group: g, update: (s, _dt, time) => windowGlow(win, s, 'hospital', time) };
-}
+const hospital = () => station(hospitalUrl, (m) => {
+  const glass = windows(m.materials, 'hospital', [0.3, 2, 4, 7]);
+  const cross = light(m.materials, 'cross', '#ff2a1e'), siren = light(m.materials, 'siren', '#3f7bff'), lamp = light(m.materials, 'lamp');
+  return (s, dt, time) => {
+    glass(s, dt, time);
+    const on = s.delivered.hospital > 0.3;
+    cross(on ? 1.3 : 0);
+    lamp(on ? 1.8 : 0);
+    // the ambulances flash when the hospital is short of power
+    siren(s.undelivered.hospital > 0.05 && Math.floor(time * 5) % 2 === 0 ? 5 : 0, 0.7);
+  };
+});
 
-// ------------------------------------------------------------------ battery
-function battery(): StationModel {
-  const g = new THREE.Group();
-  g.add(grassPatch());
-  const box = rounded(1.1, 0.42, 0.5, 0.03, MAT.battery);
-  box.position.set(-0.1, Y + 0.25, -0.28);
-  g.add(box);
-  // ribs
-  for (let i = 0; i < 9; i++) g.add(mesh(new THREE.BoxGeometry(0.02, 0.38, 0.01), MAT.steel, -0.6 + i * 0.125, Y + 0.25, -0.025));
-  // lightning emblem
+const battery = () => station(batteryUrl, (m) => {
+  const levels = [0, 1, 2, 3, 4].map((i) => light(m.materials, `soc_${i}`, '#3dff6a'));
+  const fans = [0, 1, 2, 3].map((i) => new Spinner(m.node(`fan_${i}`), 'y', i % 2 ? -1 : 1));
+  return (s, dt, time) => {
+    const full = s.battery.socMWh / 40, p = s.battery.powerMW;
+    levels.forEach((set, i) => {
+      const lit = full > (i + 0.5) / 5;
+      // while it works, the light at the edge of the charge pulses
+      const edge = Math.abs(p) > 0.05 && Math.round(full * 5) - 1 === i;
+      set(!lit ? 0 : s.battery.connected ? (edge ? 1.6 + 1.2 * Math.sin(time * 5) : 2.4) : 0.5);
+    });
+    fans.forEach((f) => f.update(dt, s.battery.connected ? 2 + Math.abs(p) * 0.7 : 0));
+  };
+});
+
+function label(text: string, w: number, h: number, bg: string, fg: string): THREE.Mesh {
   const c = document.createElement('canvas');
-  c.width = c.height = 128;
+  c.width = 640; c.height = Math.round(640 * h / w);
   const x = c.getContext('2d')!;
-  x.fillStyle = '#2c3238'; x.fillRect(0, 0, 128, 128);
-  x.fillStyle = '#ffc531';
-  x.beginPath(); x.moveTo(72, 12); x.lineTo(34, 70); x.lineTo(60, 70); x.lineTo(50, 116); x.lineTo(94, 52); x.lineTo(66, 52); x.closePath(); x.fill();
-  const em = new THREE.CanvasTexture(c);
-  em.colorSpace = THREE.SRGBColorSpace;
-  const emblem = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.22), new THREE.MeshStandardMaterial({ map: em, roughness: 0.6 }));
-  emblem.position.set(-0.1, Y + 0.27, -0.018);
-  g.add(emblem);
-  // state of charge LED bar on the right
-  const leds: THREE.MeshBasicMaterial[] = [];
-  for (let i = 0; i < 5; i++) {
-    const m = new THREE.MeshBasicMaterial({ color: '#1c2a1c', toneMapped: false });
-    leds.push(m);
-    g.add(mesh(new THREE.BoxGeometry(0.05, 0.035, 0.01), m, 0.3, Y + 0.12 + i * 0.055, -0.018));
-  }
-  // cable and plug
-  const cable = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0.45, Y + 0.3, -0.28), new THREE.Vector3(0.62, Y + 0.3, -0.25),
-    new THREE.Vector3(0.7, Y + 0.12, -0.1), new THREE.Vector3(0.7, Y + 0.05, 0.05),
-  ]);
-  g.add(mesh(new THREE.TubeGeometry(cable, 24, 0.018, 8), new THREE.MeshStandardMaterial({ color: '#222', roughness: 0.6 })));
-  return {
-    group: g,
-    update: (s) => {
-      const frac = s.battery.socMWh / 40;
-      leds.forEach((m, i) => m.color.set(frac > (i + 0.5) / 5 ? (s.battery.connected ? '#58ff7a' : '#3e9c50') : '#1c2a1c'));
-    },
-  };
+  x.fillStyle = bg; x.fillRect(0, 0, c.width, c.height);
+  x.fillStyle = fg; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.font = `800 ${Math.round(c.height * 0.72)}px "Segoe UI", Roboto, Arial, sans-serif`;
+  const k = Math.min(1, c.width * 0.92 / x.measureText(text).width);
+  x.translate(c.width / 2, c.height / 2 + c.height * 0.04);
+  x.scale(k, k);
+  x.fillText(text, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: t, roughness: 0.6 }));
 }
+
+// Read left to right: water -> electrolyser (uses electricity) -> hydrogen
+// tank -> fuel cell (makes electricity, lets out water vapour). Small balls
+// in the yellow pipes show which way the hydrogen moves.
+const hydrogen = () => station(hydrogenUrl, (m, g) => {
+  const at = (o: THREE.Object3D, x: number, y: number, z: number) => { o.position.set(x, y, z); g.add(o); return o; };
+  at(label('ELEKTROLYS', 0.26, 0.034, '#f0f1ef', '#39434d'), -0.46, 0.243, -0.1685);
+  at(label('BRÄNSLECELL', 0.26, 0.034, '#f0f1ef', '#39434d'), 0.6, 0.226, -0.1685);
+  at(label('H₂', 0.1, 0.07, '#fbfbf8', '#2a6db0'), -0.09, 0.305, -0.2175).rotation.x = -0.3;
+
+  const pipe = (pts: number[][]) => {
+    const curve = new THREE.CatmullRomCurve3(pts.map(([x, y, z]) => new THREE.Vector3(x, y, z)), false, 'catmullrom', 0.25);
+    const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 60, 0.013, 12), new THREE.MeshStandardMaterial({ color: '#edc62f', roughness: 0.45 }));
+    mesh.castShadow = true;
+    g.add(mesh);
+    const balls = Array.from({ length: 7 }, () => {
+      const b = new THREE.Mesh(new THREE.SphereGeometry(0.0195, 14, 10), new THREE.MeshBasicMaterial({ color: '#ffffff' }));
+      g.add(b);
+      return b;
+    });
+    return (show: boolean, t: number) => balls.forEach((b, i) => {
+      b.visible = show;
+      if (show) b.position.copy(curve.getPointAt((t + i / balls.length) % 1));
+    });
+  };
+  const into = pipe([[-0.37, 0.31, -0.3], [-0.37, 0.43, -0.3], [-0.33, 0.46, -0.31], [-0.03, 0.46, -0.34], [0.01, 0.44, -0.34], [0.01, 0.39, -0.34]]);
+  const out = pipe([[0.12, 0.39, -0.34], [0.12, 0.44, -0.34], [0.16, 0.47, -0.34], [0.43, 0.47, -0.37], [0.47, 0.44, -0.38], [0.47, 0.3, -0.38]]);
+  const level = new THREE.Mesh(new THREE.BoxGeometry(1, 0.024, 0.006), new THREE.MeshBasicMaterial({ color: '#4fd1ff' }));
+  at(level, 0.12, 0.237, -0.2075);
+  const cells = light(m.materials, 'cells', '#35d0ff'), power = light(m.materials, 'power', '#3dff6a');
+  const fan = new Spinner(m.node('fan_0'), 'y');
+  const vapour = new Smoke(g, new THREE.Vector3(0.68, 0.49, -0.35), { color: '#ffffff', size: 0.16, life: 2.6, rise: 0.22, count: 12, opacity: 0.6 });
+  let t = 0;
+  return (s, dt, time) => {
+    const p = s.hydrogen.powerMW, f = Math.min(1, Math.abs(p) / STATIONS.hydrogen.maxMW);
+    const full = s.hydrogen.tankMWh / H2_CAPACITY_MWH;
+    level.scale.x = Math.max(0.0001, 0.31 * full);
+    level.position.x = 0.12 - 0.155 * (1 - full);
+    t += dt * (0.1 + f * 0.35);
+    into(p < -0.05, t);
+    out(p > 0.05, t);
+    cells(p < -0.05 ? 1.2 + 2 * f + 0.4 * Math.sin(time * 8) : 0);
+    power(p > 0.05 ? 1 + 2.5 * f : 0);
+    fan.update(dt, p > 0.05 ? 4 + 14 * f : 0);
+    vapour.update(dt, p > 0.05 ? f : 0);
+  };
+});
 
 export const MODEL_BUILDERS = { wind, solar, hydrogen, bio, housing, factory, hospital, battery };

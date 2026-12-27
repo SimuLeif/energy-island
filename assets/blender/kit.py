@@ -6,6 +6,7 @@ model ends up as a handful of meshes. Ambient occlusion is baked into vertex
 colours together with a per-part tint, so no textures are needed.
 """
 import math
+import os
 import random
 
 import bpy  # must come first: it makes bmesh and mathutils available
@@ -25,7 +26,9 @@ class Kit:
     def __init__(self, seed=1):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         self.rnd = random.Random(seed)
-        self.parts = {}   # name -> bmesh
+        self.parts = {}   # (node, material) -> bmesh
+        self.nodes = {'': (0, 0, 0)}  # moving parts: name -> pivot
+        self.current = ''
         self.mats = {}
         self.no_ao = set()
 
@@ -41,12 +44,19 @@ class Kit:
         if not ao:
             self.no_ao.add(name)
 
+    def node(self, name='', pivot=(0, 0, 0)):
+        """Everything built from now on belongs to this moving part (its pivot is where
+        it turns). Call without arguments to go back to the fixed model."""
+        self.nodes.setdefault(name, pivot)
+        self.current = name
+
     def bm(self, mat):
-        if mat not in self.parts:
+        key = (self.current, mat)
+        if key not in self.parts:
             b = bmesh.new()
             b.loops.layers.color.new('Tint')
-            self.parts[mat] = b
-        return self.parts[mat]
+            self.parts[key] = b
+        return self.parts[key]
 
     def add(self, mat, src, M=Matrix(), tint=1., smooth=False):
         """Copy a temporary bmesh into the material's mesh, then free it."""
@@ -59,6 +69,9 @@ class Kit:
             idx = [vs[v.index] for v in f.verts]
             nf = dst.faces.new(idx[::-1] if flip else idx)
             nf.smooth = smooth
+            if smooth:
+                for e in nf.edges:
+                    e.smooth = True
             for l in nf.loops:
                 t = tint(l.vert.co) if callable(tint) else tint
                 l[lay] = (t, t, t, 1) if isinstance(t, (int, float)) else (*t, 1)
@@ -129,31 +142,70 @@ class Kit:
                 b.faces.new((vs[j][i], vs[j][i + 1], vs[j + 1][i + 1], vs[j + 1][i]))
         self.add(mat, b, M, tint, smooth)
 
+    def tube(self, mat, pts, r, n=10, tint=1.):
+        """Pipe or cable through a list of points."""
+        pts = [Vector(p) for p in pts]
+        b = bmesh.new()
+        rings, up = [], Vector((.013, .021, 1)).normalized()
+        for i, p in enumerate(pts):
+            d = (pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]).normalized()
+            side = d.cross(up if abs(d.dot(up)) < .95 else Vector((1, 0, 0))).normalized()
+            other = d.cross(side)
+            rings.append([b.verts.new(p + (side * math.cos(a) + other * math.sin(a)) * r) for a in (2 * math.pi * k / n for k in range(n))])
+        for lo, hi in zip(rings, rings[1:]):
+            for i in range(n):
+                b.faces.new((lo[i], lo[(i + 1) % n], hi[(i + 1) % n], hi[i]))
+        b.faces.new(rings[0][::-1])
+        b.faces.new(rings[-1])
+        bmesh.ops.recalc_face_normals(b, faces=b.faces)
+        self.add(mat, b, Matrix(), tint, smooth=True)
+
+    def lathe(self, mat, profile, M=Matrix(), n=24, tint=1.):
+        """Turned shape from (radius, height) points, standing along z."""
+        b = bmesh.new()
+        rings = [[b.verts.new((max(r, 1e-5) * math.cos(a), max(r, 1e-5) * math.sin(a), z)) for a in (2 * math.pi * k / n for k in range(n))] for r, z in profile]
+        for lo, hi in zip(rings, rings[1:]):
+            for i in range(n):
+                b.faces.new((lo[i], lo[(i + 1) % n], hi[(i + 1) % n], hi[i]))
+        self.add(mat, b, M, tint, smooth=True)
+
     # ---------------------------------------------------------- export
-    def export(self, path, ao_distance=.22, ao_strength=.85, samples=96, separate=()):
+    def export(self, path, ao_distance=.22, ao_strength=.85, samples=64):
         sc = bpy.context.scene
         objs = {}
-        for name, b in self.parts.items():
-            me = bpy.data.meshes.new(name)
+        empties = {}
+        for node, pivot in self.nodes.items():
+            if node:
+                e = bpy.data.objects.new(node, None)
+                e.location = pivot
+                sc.collection.objects.link(e)
+                empties[node] = e
+        for (node, name), b in self.parts.items():
+            pivot = Vector(self.nodes[node])
+            bmesh.ops.translate(b, vec=-pivot, verts=b.verts)
+            me = bpy.data.meshes.new(f'{node}_{name}' if node else name)
             b.to_mesh(me)
             me.materials.append(self.mats[name])
-            ob = bpy.data.objects.new(name, me)
+            ob = bpy.data.objects.new(me.name, me)
+            if node:
+                ob.parent = empties[node]
             sc.collection.objects.link(ob)
-            objs[name] = ob
+            objs[(node, name)] = ob
             me.color_attributes.new('AO', 'BYTE_COLOR', 'CORNER')
             me.color_attributes.active_color = me.color_attributes['AO']
+        bpy.context.view_layer.update()
         sc.world = bpy.data.worlds.new('w')
         sc.world.light_settings.distance = ao_distance
         sc.render.engine = 'CYCLES'
         sc.cycles.samples = samples
-        for name, ob in objs.items():
+        for (node, name), ob in objs.items():
             if name in self.no_ao:
                 continue
             bpy.ops.object.select_all(action='DESELECT')
             ob.select_set(True)
             bpy.context.view_layer.objects.active = ob
             bpy.ops.object.bake(type='AO', target='VERTEX_COLORS')
-        for name, ob in objs.items():
+        for (node, name), ob in objs.items():
             me = ob.data
             ao, tint = me.color_attributes['AO'].data, me.color_attributes['Tint'].data
             out = me.color_attributes.new('Color', 'BYTE_COLOR', 'CORNER')
@@ -170,3 +222,38 @@ class Kit:
                                   export_vertex_color='ACTIVE', export_all_vertex_colors=False,
                                   export_active_vertex_color_when_no_material=True)
         print('TRIANGLES', tris, 'MESHES', len(objs))
+        preview = os.environ.get('PREVIEW')
+        if preview:
+            self.preview(preview, float(os.environ.get('SIZE', 1)))
+
+    def preview(self, path, size=1.):
+        """Quick picture of the model from the player's side."""
+        sc = bpy.context.scene
+        for m in self.mats.values():
+            nt = m.node_tree
+            bsdf = nt.nodes['Principled BSDF']
+            col = nt.nodes.new('ShaderNodeVertexColor')
+            col.layer_name = 'Color'
+            mix = nt.nodes.new('ShaderNodeMix')
+            mix.data_type, mix.blend_type = 'RGBA', 'MULTIPLY'
+            mix.inputs[0].default_value = 1
+            mix.inputs[6].default_value = bsdf.inputs['Base Color'].default_value
+            nt.links.new(col.outputs[0], mix.inputs[7])
+            nt.links.new(mix.outputs[2], bsdf.inputs['Base Color'])
+        cam = bpy.data.objects.new('cam', bpy.data.cameras.new('cam'))
+        sc.collection.objects.link(cam)
+        cam.location = Vector((-.55, -2.0, 1.25)) * size
+        cam.rotation_euler = (Vector((0, .15, .28)) * size - cam.location).to_track_quat('-Z', 'Y').to_euler()
+        cam.data.lens = 40
+        sun = bpy.data.objects.new('sun', bpy.data.lights.new('sun', 'SUN'))
+        sun.data.energy, sun.data.angle = 4, .02
+        sun.rotation_euler = (.75, .25, .5)
+        sc.collection.objects.link(sun)
+        sc.world.use_nodes = True
+        sc.world.node_tree.nodes['Background'].inputs[0].default_value = (.55, .7, .9, 1)
+        sc.camera = cam
+        sc.view_settings.view_transform = 'Standard'
+        sc.render.resolution_x, sc.render.resolution_y = 1000, 620
+        sc.cycles.samples, sc.cycles.use_denoising = 20, False
+        sc.render.filepath = path
+        bpy.ops.render.render(write_still=True)

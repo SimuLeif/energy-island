@@ -24,8 +24,6 @@ export const TRACK = { x0: -0.55, x1: 0.1 };
 
 /** Models are built at table-model size and scaled up to stand on the ground. */
 export const MODEL_SCALE = 1.8;
-/** Model area in model units (before scaling); y is the ground. */
-export const MODEL_AREA = { x0: -0.85, x1: 0.85, z0: -0.6, z1: 0.22, y: 0 };
 /** Where the model sits and where the sign stands, in station-local metres. */
 export const MODEL_OFFSET_Z = -0.3;
 export const SIGN_POS = { x: 0.95, z: 0.75 };
