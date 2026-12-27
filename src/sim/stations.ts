@@ -33,6 +33,10 @@ export const STATIONS: Record<StationId, StationSpec> = {
   battery: { id: 'battery', kind: 'storage', maxMW: 20 },
 };
 
+/** The wind station has separate turbines that are started one by one. */
+export const TURBINES = 3;
+export const TURBINE_MW = 20;
+
 export const BATTERY_CAPACITY_MWH = 40;
 
 /** Hydrogen tank size, counted as the energy content of the stored hydrogen. */

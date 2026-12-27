@@ -13,7 +13,7 @@ The whole website for Ålands energilabb (Högskolan på Åland). It replaces th
 
 A 3D first-person game for Ålands energilabb (Högskolan på Åland). You walk around a coastal park full of station models, as on the lab's physical table model, and keep the island's grid in balance using the sliders on each station.
 
-The game follows the structure of Autolab: each mission starts with a short chapter, then has a checklist that ticks itself off as you play. There is no stress and no game-over.
+The game is a series of small levels with one idea each. The first levels have no numbers: you see what happens on the island and keep the needle straight up. There is no stress and no game-over.
 
 ## Play
 
@@ -49,7 +49,7 @@ npm run build    # builds the finished website into dist/
 | `src/content/tech.ts` | **All technology texts** (the wiki, Drift and the game use this one file) |
 | `src/drift/source.ts` | Drift data: the simulated day, and where an MQTT source plugs in later |
 | `src/sim/` | The grid simulation: pure logic, no graphics, tested in `tests/` |
-| `src/missions/` | Missions as data: start state, goals, chapter text |
+| `src/missions/` | Levels as data, and the engine that plays them step by step |
 | `src/stations/` | Station models, the control sign with slider and display |
 | `src/gridpanel/` | The four-sided grid panel in the middle |
 | `src/scene/` | Landscape, sea, sky, energy lines, walking |

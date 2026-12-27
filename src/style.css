@@ -98,3 +98,27 @@ button.primary { background: var(--accent); color: #fff; border-color: var(--acc
 .sheet .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 14px; margin: 6px 0 16px; }
 .sheet .actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 18px; }
 .sheet .big { font-size: 48px; text-align: center; margin: 0; }
+
+/* ---------------- levels ---------------- */
+.card[hidden] { display: none; }
+.levels { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.levels button { min-width: 42px; font-weight: 700; padding: 8px 12px; }
+.levels button.done { background: #dff3e4; border-color: #a9d9b7; color: #1d7a3e; }
+.levels button.current { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+/* what happens on the island right now, at the bottom, so it never hides the needle */
+#story {
+  position: absolute; left: 50%; bottom: 60px; transform: translateX(-50%); width: min(600px, 92%);
+  background: rgba(255, 253, 248, .94); border-radius: 14px; padding: 14px 20px 12px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .22); pointer-events: none; font-size: 16px; line-height: 1.45;
+}
+#story[hidden] { display: none; }
+#story p { margin: 0 0 6px; }
+#story .todo { font-weight: 700; }
+#story .feedback { background: #eef1f4; border-radius: 9px; padding: 7px 11px; margin-top: 8px; }
+#story .feedback.right { background: #dff3e4; }
+#story .hold { margin-top: 8px; }
+#story .hold > div { background: var(--green); }
+.sheet .question { font-size: 22px; line-height: 1.35; }
+.sheet .actions.stacked { flex-direction: column; justify-content: stretch; }
+.sheet .actions.stacked button { font-size: 17px; padding: 13px 18px; }

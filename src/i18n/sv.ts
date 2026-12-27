@@ -24,8 +24,9 @@ export const sv = {
   },
 
   panel: {
-    mission: 'Uppdrag',
-    goals: 'Mål',
+    level: 'Nivå',
+    levels: 'Nivåer',
+    now: 'Just nu',
     grid: 'Elnätet',
     production: 'Produktion',
     consumption: 'Förbrukning',
@@ -37,7 +38,7 @@ export const sv = {
     balanced: 'I balans',
     tooMuch: 'Överskott',
     tooLittle: 'Underskott',
-    readChapter: '📖 Läs kapitlet',
+    readChapter: '📖 Läs igen',
     restart: '↺ Börja om',
     quality: 'Grafik',
     qualityNames: { auto: 'Auto', fast: 'Snabb', sharp: 'Skarp' },
@@ -70,42 +71,111 @@ export const sv = {
     unlocked: 'Klicka i vyn för att gå runt',
     grabbing: 'Dra musen åt höger/vänster · släpp knappen när du är klar',
     hoverSlider: 'Håll in musknappen och dra · scroll = ±0,5 MW',
+    hoverLamps: 'Håll in musknappen och dra: höger = mer, vänster = mindre',
+    hoverTurbine: 'Klicka för att starta eller stoppa vindkraftverket',
     hoverBattery: 'Klicka för att ansluta eller koppla från',
     batteryOn: 'Batteriet är anslutet: det jämnar ut skillnaden mellan produktion och förbrukning (högst 20 MW)',
     batteryOff: 'Batteriet är frånkopplat',
   },
 
   start: {
-    begin: 'Starta uppdraget',
+    begin: 'Börja',
     continue: 'Fortsätt',
-    clickToPlay: 'Klicka i vyn för att börja gå',
   },
 
   complete: {
-    title: 'Uppdraget klart!',
-    text: 'Bostäderna har ström och nätet är i balans. Bra jobbat!',
+    title: 'Klart!',
+    next: 'Nästa nivå',
     again: 'Spela igen',
-    keepPlaying: 'Fortsätt utforska',
+    free: 'Prova fri lek',
   },
 
-  missions: {
-    m1: {
-      title: 'Tänd bostäderna',
-      summary: 'Ge bostäderna el och håll nätet i balans.',
-      chapter: [
-        'Elnätet på ön har en enkel regel: <b>det som produceras måste användas i samma ögonblick</b>. Det finns inget lager i ledningarna.',
-        'Om förbrukningen är större än produktionen sjunker nätets frekvens under 50 Hz, och en del av förbrukningen kan inte få el. Den syns som <span class="c-yellow">blinkande gult</span> på marken.',
-        'Om produktionen är större än förbrukningen stiger frekvensen över 50 Hz. Visarna på elnätsskylten i mitten av parken visar hur det går.',
-        '<b>Grönt</b> på marken är produktion på väg in i nätet. <span class="c-orange">Orange</span> är el som faktiskt kommer fram till en förbrukare.',
-        '<b>Vätgasen</b> kan både ge och ta el. Dra reglaget åt höger så gör bränslecellen el av vätgas från tanken. Dra det åt vänster så använder elektrolysören el för att fylla tanken. Det mesta av energin går förlorad på vägen, men vätgasen kan lagras länge.',
-        '<b>Batteriet</b> kan du ansluta och koppla från med spaken. När det är anslutet jämnar det ut skillnaden åt dig, så länge det räcker (högst 20 MW). Det är bra att veta, men i det här uppdraget ska kraftverken klara balansen själva.',
-        'I det här uppdraget ska du tända bostäderna: höj förbrukningen där, starta ett kraftverk och få produktion och förbrukning lika stora.',
+  guess: {
+    kicker: 'Gissa först',
+    left: '← Åt vänster (för lite el)',
+    stays: '↑ Den står kvar',
+    right: 'Åt höger (för mycket el) →',
+    wasRight: 'Du gissade rätt!',
+    wasWrong: 'Det blev inte som du gissade.',
+  },
+
+  lamps: {
+    gives: 'GER EL',
+    uses: 'ANVÄNDER EL',
+    later: 'KOMMER SENARE',
+    tooLittle: 'FÖR LITE EL',
+    balanced: 'I BALANS',
+    tooMuch: 'FÖR MYCKET EL',
+    little: 'För lite',
+    much: 'För mycket',
+  },
+
+  wind: {
+    turbine: 'Vindkraftverk',
+    running: 'snurrar',
+    stopped: 'står still',
+  },
+
+  levels: {
+    light: {
+      title: 'Tänd byn',
+      intro: [
+        'Det är kväll på ön och alla fönster i byn är mörka. Ingen gör någon el.',
+        'I mitten av parken står <b>kontrolltornet</b> med en stor visare. Håll ett öga på den när du provar dig fram.',
       ],
-      goals: {
-        demand: 'Höj förbrukningen i bostäderna till minst 10 MW',
-        delivered: 'Starta kraftverk så att bostäderna får minst 10 MW',
-        hold: 'Få kraftverken att producera lika mycket som förbrukningen i 10 sekunder (±0,5 MW). Batteriet räknas inte.',
+      start: {
+        story: 'Byn är mörk. Människorna vill ha ljus, men ingen gör någon el.',
+        goal: 'Gå till vindkraften och starta vindkraftverk tills visaren står rakt upp.',
       },
+      learned: 'Lamporna i byn lyser bara så länge något gör el. När vi gör <b>lika mycket el som vi använder</b> står visaren rakt upp.',
+    },
+    tooMuch: {
+      title: 'För mycket?',
+      intro: [
+        'Nu är det dag. Ett vindkraftverk snurrar, byn har el och visaren står rakt upp.',
+        'Är mer el alltid bättre? Prova!',
+      ],
+      question: {
+        text: 'Du startar ett vindkraftverk till, men ingen i byn använder mer el. Åt vilket håll går visaren?',
+        explain: 'Nu görs det mer el än någon använder. Då går visaren åt höger.',
+      },
+      more: {
+        story: 'Byn har redan all el den behöver.',
+        goal: 'Starta ett vindkraftverk till och titta på visaren.',
+      },
+      back: {
+        story: 'För mycket el är också ett problem. Maskiner i nätet snurrar för fort och kan gå sönder.',
+        goal: 'Få tillbaka visaren till mitten.',
+      },
+      learned: 'För mycket el är lika fel som för lite. Visaren går åt <b>vänster</b> när det görs för lite och åt <b>höger</b> när det görs för mycket.',
+    },
+    coffee: {
+      title: 'Morgonkaffe',
+      intro: [
+        'Det är tidig morgon och nätet är i balans. Snart vaknar byn.',
+        'Vinden kan du inte skruva upp, men nu får du hjälp av <b>biokraften</b>. Där eldar man flis, och du bestämmer hur mycket.',
+      ],
+      question: {
+        text: 'Snart går alla till jobbet och skolan. De släcker lampor och stänger av spisen. Åt vilket håll går visaren?',
+        explain: 'Byn använder mindre el, men du gör lika mycket som förut. Då blir det för mycket.',
+      },
+      wake: {
+        story: 'Byn vaknar! Kaffet bryggs, lamporna tänds och någon duschar varmt.',
+        goal: 'Gör lika mycket el som byn använder. Biokraften kan du ändra lite i taget.',
+      },
+      work: {
+        story: 'Alla har gått till jobbet och skolan. Byn använder mindre el.',
+        goal: 'Få nätet i balans igen.',
+      },
+      learned: 'Hur mycket el som används ändras hela tiden, och då måste också <b>det som görs ändras</b>. Det jobbet pågår dygnet runt i ett riktigt elnät.',
+    },
+    free: {
+      short: 'Fri lek',
+      title: 'Fri lek med MW',
+      intro: [
+        'Här styr du alla stationer och ser hur mycket varje station gör eller använder, i <b>megawatt (MW)</b>.',
+        'Förbrukningen bestämmer du också själv. Batteriet ansluter du med spaken, och vätgasen kan både ge el (höger) och ta el (vänster).',
+      ],
     },
   },
 };

@@ -10,6 +10,8 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { MAT } from '../scene/materials';
 import { drawGauge } from '../gridpanel/gauge';
+import { NEEDLE_OK_HZ } from '../missions/runner';
+import type { Look } from '../missions/types';
 
 export const PANEL = {
   width: 1.24,
@@ -31,6 +33,8 @@ export const SIGN_POS = { x: 0.95, z: 0.75 };
 export interface Interactable {
   stationId: string;
   role: 'handle' | 'track' | 'switch';
+  /** Which turbine, for the wind station's buttons. */
+  index?: number;
 }
 
 function rounded(w: number, h: number, d: number, r = 0.03, mat: THREE.Material = MAT.offWhite) {
@@ -74,6 +78,8 @@ export interface Base {
   display: CanvasDisplay;
   /** Move the small frequency meter on the sign (call every frame). */
   updateMeter: (hz: number, dt: number) => void;
+  /** Numbers on the meter ('mw') or only colours ('lamps'). */
+  setLook: (look: Look) => void;
 }
 
 export function buildBase(name: string): Base {
@@ -144,26 +150,30 @@ export function buildBase(name: string): Base {
   face.translateZ(0.032);
   group.add(face);
   let hzShown = 50;
+  let look: Look = 'mw';
   const updateMeter = (hz: number, dt: number) => {
     hzShown += (hz - hzShown) * Math.min(1, dt * 6);
-    meter.draw(hzShown.toFixed(2), (g, W, H) => {
+    meter.draw(look + hzShown.toFixed(2), (g, W, H) => {
       g.fillStyle = '#3b4652';
       g.fillRect(0, 0, W, H);
-      drawGauge(g, { cx: W / 2, cy: H / 2, r: 108, value: hzShown, min: 47, max: 53, nominal: 50, unit: 'Hz', okBand: 0.1, k: 0.7 });
+      if (look === 'lamps') drawGauge(g, { cx: W / 2, cy: H / 2, r: 114, value: hzShown, min: 47.6, max: 52.4, nominal: 50, unit: '', okBand: NEEDLE_OK_HZ, simple: true, k: 0.8 });
+      else drawGauge(g, { cx: W / 2, cy: H / 2, r: 108, value: hzShown, min: 47, max: 53, nominal: 50, unit: 'Hz', okBand: 0.1, k: 0.7 });
     });
   };
   updateMeter(50, 1);
 
-  return { group, panel, display, updateMeter };
+  return { group, panel, display, updateMeter, setLook: (l) => (look = l) };
 }
 
 /** Slider track and handle on a base's panel. Returns a setter for the value 0..1. */
 export function buildSlider(base: Base, stationId: string, zeroFrac = 0) {
   const len = TRACK.x1 - TRACK.x0;
+  const parts = new THREE.Group(); // everything, so the slider can be hidden
+  base.panel.add(parts);
   const track = new THREE.Mesh(new RoundedBoxGeometry(len + 0.08, 0.02, 0.07, 2, 0.008), MAT.track);
   track.position.set((TRACK.x0 + TRACK.x1) / 2, 0.022, 0.02);
   track.userData.interact = { stationId, role: 'track' } satisfies Interactable;
-  base.panel.add(track);
+  parts.add(track);
 
   // Tick marks every 10 % (thin light lines).
   for (let i = 0; i <= 10; i++) {
@@ -171,14 +181,14 @@ export function buildSlider(base: Base, stationId: string, zeroFrac = 0) {
     const tick = new THREE.Mesh(new THREE.BoxGeometry(isZero ? 0.012 : 0.005, 0.002, isZero ? 0.07 : i % 5 === 0 ? 0.05 : 0.03),
       new THREE.MeshBasicMaterial({ color: isZero ? '#ffffff' : '#aeb8c2' }));
     tick.position.set(TRACK.x0 + (len * i) / 10, 0.022, -0.07);
-    base.panel.add(tick);
+    parts.add(tick);
   }
 
   // Lit fill along the track (LED-like), shows the set point.
   const fill = new THREE.Mesh(new THREE.BoxGeometry(1, 0.004, 0.022),
     new THREE.MeshBasicMaterial({ color: '#59c3ff', toneMapped: false }));
   fill.position.set(TRACK.x0, 0.034, 0.02);
-  base.panel.add(fill);
+  parts.add(fill);
 
   const handleMat = MAT.handle.clone();
   handleMat.emissive = new THREE.Color('#5aa8ff');
@@ -187,13 +197,14 @@ export function buildSlider(base: Base, stationId: string, zeroFrac = 0) {
   handle.castShadow = true;
   handle.position.set(TRACK.x0, 0.06, 0.02);
   handle.userData.interact = { stationId, role: 'handle' } satisfies Interactable;
-  base.panel.add(handle);
+  parts.add(handle);
   // a grip line on the handle
   const grip = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.004, 0.1), new THREE.MeshBasicMaterial({ color: '#d8e8ff' }));
   grip.position.y = 0.037;
   handle.add(grip);
 
   return {
+    parts,
     track,
     handle,
     handleMat,
@@ -246,4 +257,87 @@ export function drawReadout(
     g.restore();
   }
   g.shadowBlur = 0;
+}
+
+/** Ten lamps in a row, like on the physical table model: how hard the station works. */
+export function drawLamps(
+  g: CanvasRenderingContext2D, W: number, H: number,
+  title: string, share: number, color: string, missingShare = 0, blink = false,
+) {
+  g.fillStyle = '#07100c';
+  g.fillRect(0, 0, W, H);
+  g.fillStyle = '#e8efe9';
+  g.font = '800 50px "Segoe UI", Roboto, Arial, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(title, W / 2, 48);
+  const n = 10, w = 40, gap = 8, x0 = (W - n * w - (n - 1) * gap) / 2;
+  for (let i = 0; i < n; i++) {
+    // a lamp can be partly lit, so small changes show
+    const lit = Math.min(1, Math.max(0, share * n - i));
+    const missing = Math.min(1, Math.max(0, (share + missingShare) * n - i));
+    g.fillStyle = '#26312c';
+    g.beginPath(); g.roundRect(x0 + i * (w + gap), 92, w, 82, 10); g.fill();
+    if (missing > lit) { g.globalAlpha = missing * (blink ? 1 : 0.3); g.fillStyle = '#ffe23a'; g.fill(); }
+    if (lit > 0) { g.globalAlpha = 0.25 + 0.75 * lit; g.fillStyle = color; g.fill(); }
+    g.globalAlpha = 1;
+  }
+}
+
+/** Dark display with a short text, for stations that are not used yet. */
+export function drawOff(g: CanvasRenderingContext2D, W: number, H: number, text: string) {
+  g.fillStyle = '#0c1210';
+  g.fillRect(0, 0, W, H);
+  g.fillStyle = '#5d6963';
+  g.font = '700 46px "Segoe UI", Roboto, Arial, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(text, W / 2, H / 2);
+}
+
+/** Big round buttons with a number and a lamp, one per wind turbine. */
+export function buildTurbineButtons(base: Base, count: number) {
+  const parts = new THREE.Group();
+  base.panel.add(parts);
+  const len = TRACK.x1 - TRACK.x0;
+  const buttons = Array.from({ length: count }, (_, i) => {
+    const x = TRACK.x0 + len * (i + 0.5) / count;
+    const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.088, 0.02, 32), MAT.track);
+    ring.position.set(x, 0.026, 0.03);
+    const mat = MAT.handle.clone();
+    mat.emissive = new THREE.Color('#5aa8ff');
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.066, 0.04, 32), mat);
+    cap.position.set(x, 0.045, 0.03);
+    cap.castShadow = true;
+    const label = new CanvasDisplay(96, 96);
+    label.draw('n', (g, W, H) => {
+      g.fillStyle = '#2f7de1';
+      g.fillRect(0, 0, W, H);
+      g.fillStyle = '#ffffff';
+      g.font = '800 72px "Segoe UI", Roboto, Arial, sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(String(i + 1), W / 2, H / 2 + 5);
+    });
+    const face = new THREE.Mesh(new THREE.CircleGeometry(0.05, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: label.texture }));
+    face.position.y = 0.021;
+    cap.add(face);
+    const lampMat = new THREE.MeshBasicMaterial({ color: '#33403a', toneMapped: false });
+    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.017, 16, 10), lampMat);
+    lamp.position.set(x, 0.03, -0.115);
+    for (const m of [ring, cap]) m.userData.interact = { stationId: 'wind', role: 'switch', index: i } satisfies Interactable;
+    parts.add(ring, cap, lamp);
+    return { ring, cap, mat, lampMat };
+  });
+  return {
+    parts,
+    meshes: buttons.flatMap((b) => [b.cap, b.ring]),
+    update(on: boolean[], hovered: number | null) {
+      buttons.forEach((b, i) => {
+        b.cap.position.y += ((on[i] ? 0.032 : 0.048) - b.cap.position.y) * 0.3;
+        b.lampMat.color.set(on[i] ? '#4dff7a' : '#33403a');
+        b.mat.emissiveIntensity = hovered === i ? 0.7 : 0;
+      });
+    },
+  };
 }

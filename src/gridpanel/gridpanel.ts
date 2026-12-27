@@ -9,6 +9,8 @@ import { fmt, t } from '../i18n/sv';
 import { MAT } from '../scene/materials';
 import { contactShadow } from '../scene/world';
 import { drawGauge } from './gauge';
+import { inBalance, NEEDLE_OK_HZ } from '../missions/runner';
+import type { Look } from '../missions/types';
 import { crispTexture } from '../scene/render';
 
 // Big and high enough to read from the stations (8-9 m away) above the models.
@@ -21,6 +23,7 @@ export interface GridPanel {
   group: THREE.Group;
   /** Radius used for collisions and for attaching energy lines. */
   radius: number;
+  setLook: (look: Look) => void;
   update: (s: GridState, dt: number, time: number) => void;
 }
 
@@ -118,6 +121,24 @@ export function buildGridPanel(groundY: number): GridPanel {
     g.restore();
   };
   let drawn = '';
+  let look: Look = 'mw';
+
+  /** First levels: only a big needle and words, no numbers. */
+  const drawSimple = (s: GridState) => {
+    const ok = inBalance(s), low = s.frequencyHz < 50;
+    const key = ['simple', hz.toFixed(2), ok, low].join();
+    if (key === drawn) return;
+    drawn = key;
+    g.fillStyle = '#f7f4ec';
+    g.fillRect(0, 0, W, H);
+    drawGauge(g, { cx: W / 2, cy: 318, r: 278, value: hz, min: 47.6, max: 52.4, nominal: 50, unit: '', okBand: NEEDLE_OK_HZ, simple: true, k: 2 });
+    text(t.lamps.little, 122, 560, 58);
+    text(t.lamps.much, W - 132, 560, 58);
+    g.fillStyle = ok ? '#1f9d4d' : low ? '#ffcf2e' : '#f08a24';
+    g.beginPath(); g.roundRect(40, 640, W - 80, 156, 24); g.fill();
+    text(ok ? t.lamps.balanced : low ? t.lamps.tooLittle : t.lamps.tooMuch, W / 2, 722, 118, ok ? '#ffffff' : INK, W - 150);
+    tex.needsUpdate = true;
+  };
 
   const draw = (s: GridState, time: number) => {
     const ok = s.balanced;
@@ -162,6 +183,7 @@ export function buildGridPanel(groundY: number): GridPanel {
   return {
     group,
     radius: apothem + 0.35,
+    setLook: (l) => { look = l; drawn = ''; },
     update: (s, dt, time) => {
       // needles follow with a little lag, like a real moving-coil meter
       const k = Math.min(1, dt * 6);
@@ -170,7 +192,8 @@ export function buildGridPanel(groundY: number): GridPanel {
       acc += dt;
       if (acc > 1 / 20) {
         acc = 0;
-        draw(s, time);
+        if (look === 'lamps') drawSimple(s);
+        else draw(s, time);
       }
     },
   };

@@ -4,12 +4,13 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { GridState } from '../sim/grid';
-import { STATIONS, type ConsumerId, type SliderId, type StationId } from '../sim/stations';
+import { STATIONS, TURBINES, type ConsumerId, type SliderId, type StationId } from '../sim/stations';
+import type { Look } from '../missions/types';
 import { fmt, t } from '../i18n/sv';
 import { contactShadow } from '../scene/world';
 import { facingOutward, type Placement } from '../scene/layout';
 import { MAT } from '../scene/materials';
-import { buildBase, buildSlider, drawReadout, MODEL_OFFSET_Z, MODEL_SCALE, SIGN_POS, type Interactable } from './base';
+import { buildBase, buildSlider, buildTurbineButtons, drawLamps, drawOff, drawReadout, MODEL_OFFSET_Z, MODEL_SCALE, SIGN_POS, type Interactable } from './base';
 import { MODEL_BUILDERS } from './models';
 
 export interface StationView {
@@ -23,7 +24,9 @@ export interface StationView {
   interactables: THREE.Object3D[];
   /** Convert a hit on the track to a set point in MW (sliders only). */
   mwFromHit?: (p: THREE.Vector3) => number;
-  setHover: (on: boolean) => void;
+  setHover: (on: boolean, index?: number) => void;
+  /** Numbers or lamps, and whether the player may use this station. */
+  setLook: (look: Look, unlocked: boolean) => void;
   update: (s: GridState, dt: number, time: number) => void;
 }
 
@@ -64,23 +67,54 @@ export function buildStation(p: Placement, groundY: number): StationView {
 
   const id = p.id as SliderId;
   const min = spec.minMW ?? 0, range = spec.maxMW - min;
-  const slider = buildSlider(base, p.id, -min / range);
+  const isWind = id === 'wind';
+  const slider = isWind ? null : buildSlider(base, p.id, -min / range);
+  const buttons = isWind ? buildTurbineButtons(base, TURBINES) : null;
+  const controls = (slider ?? buttons)!.parts;
+  const meshes: THREE.Object3D[] = slider ? [slider.handle, slider.track] : buttons!.meshes;
   const isConsumer = spec.kind === 'consumption';
   const isHydrogen = id === 'hydrogen';
-  let hover = false;
+  const color = isConsumer ? '#ffb04a' : '#6dff9a';
+  let hover = false, hoverIndex: number | null = null;
+  let look: Look = 'mw', unlocked = true;
 
-  return {
+  const view: StationView = {
     id: p.id,
     group,
     anchor,
     obstacles,
-    interactables: [slider.handle, slider.track],
-    mwFromHit: (pt) => Math.round((min + slider.fracFromWorld(pt) * range) * 2) / 2,
-    setHover: (on) => (hover = on),
+    interactables: meshes,
+    mwFromHit: slider ? (pt) => Math.round((min + slider.fracFromWorld(pt) * range) * 2) / 2 : undefined,
+    setHover: (on, index) => { hover = on; hoverIndex = on ? index ?? null : null; },
+    setLook: (l, u) => {
+      look = l;
+      unlocked = u;
+      controls.visible = u;
+      view.interactables = u ? meshes : [];
+      base.setLook(l);
+    },
     update: (s, dt, time) => {
+      model.update(s, dt, time);
+      base.updateMeter(s.frequencyHz, dt);
+      buttons?.update(s.turbines, hoverIndex);
       const sp = s.setpoint[id];
-      slider.set((sp - min) / range, isHydrogen ? (sp < 0 ? '#ffb04a' : '#6dff9a') : undefined);
-      slider.handleMat.emissiveIntensity = hover ? 0.6 : 0;
+      if (slider) {
+        slider.set((sp - min) / range, isHydrogen ? (sp < 0 ? '#ffb04a' : '#6dff9a') : undefined);
+        slider.handleMat.emissiveIntensity = hover ? 0.6 : 0;
+      }
+      const short = isConsumer ? s.undelivered[id as ConsumerId] : 0;
+      const blink = short > 0.05 && Math.floor(time * 2.5) % 2 === 0;
+
+      if (look === 'lamps') {
+        const power = isConsumer ? s.delivered[id as ConsumerId] : isHydrogen ? 0 : s.output[id as 'wind' | 'solar' | 'bio'];
+        if (!unlocked && !(isConsumer && s.demand[id as ConsumerId] > 0)) {
+          base.display.draw('off', (g, W, H) => drawOff(g, W, H, t.lamps.later));
+          return;
+        }
+        base.display.draw(`lamps${power.toFixed(1)}|${short.toFixed(1)}|${blink}`, (g, W, H) =>
+          drawLamps(g, W, H, isConsumer ? t.lamps.uses : t.lamps.gives, power / spec.maxMW, color, short / spec.maxMW, blink));
+        return;
+      }
       if (isHydrogen) {
         const p = s.hydrogen.powerMW;
         const mode = p > 0.05 ? t.hydrogen.fuelCell : p < -0.05 ? t.hydrogen.electrolyser : t.hydrogen.idle;
@@ -88,19 +122,15 @@ export function buildStation(p: Placement, groundY: number): StationView {
         const main = `${sp > 0 ? '+' : sp < 0 ? '−' : ''}${fmt(Math.abs(sp))}`;
         base.display.draw(`${sp}|${sub}`, (g, W, H) =>
           drawReadout(g, W, H, main, 'MW', sub, '#9fd8ff', sp < 0 ? '#ffb04a' : '#6dff9a'));
-        model.update(s, dt, time);
-      base.updateMeter(s.frequencyHz, dt);
         return;
       }
-      const short = isConsumer ? s.undelivered[id as ConsumerId] : 0;
-      const sub = isConsumer && short > 0.05 ? `${t.panel.missing.toLowerCase()} ${fmt(short)} MW` : undefined;
-      const blink = sub && Math.floor(time * 2.5) % 2 === 0;
-      base.display.draw(`${sp.toFixed(1)}|${sub}|${blink}`, (g, W, H) =>
-        drawReadout(g, W, H, fmt(sp), 'MW', sub, blink ? '#ffe04a' : '#8a7a2a', isConsumer ? '#ffb04a' : '#6dff9a'));
-      model.update(s, dt, time);
-      base.updateMeter(s.frequencyHz, dt);
+      const shown = isWind ? s.output.wind : sp;
+      const sub = short > 0.05 ? `${t.panel.missing.toLowerCase()} ${fmt(short)} MW` : undefined;
+      base.display.draw(`${shown.toFixed(1)}|${sub}|${blink}`, (g, W, H) =>
+        drawReadout(g, W, H, fmt(shown), 'MW', sub, blink ? '#ffe04a' : '#8a7a2a', color));
     },
   };
+  return view;
 }
 
 function batteryStation(
@@ -127,16 +157,29 @@ function batteryStation(
   const lampMesh = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 8), lamp);
   lampMesh.position.set(-0.04, 0.04, 0);
   base.panel.add(lampMesh);
-  let hover = false;
+  let hover = false, unlocked = true;
+  const parts = [lever, plate, lampMesh];
 
-  return {
+  const view: StationView = {
     id,
     group,
     anchor,
     obstacles,
     interactables: [lever, plate],
     setHover: (on) => (hover = on),
+    setLook: (l, u) => {
+      unlocked = u;
+      for (const m of parts) m.visible = u;
+      view.interactables = u ? [lever, plate] : [];
+      base.setLook(l);
+    },
     update: (s, dt, time) => {
+      model.update(s, dt, time);
+      base.updateMeter(s.frequencyHz, dt);
+      if (!unlocked) {
+        base.display.draw('off', (g, W, H) => drawOff(g, W, H, t.lamps.later));
+        return;
+      }
       const on = s.battery.connected;
       leverPivot.rotation.x = on ? -0.5 : 0.5;
       leverMat.emissiveIntensity = hover ? 0.5 : 0;
@@ -145,8 +188,7 @@ function batteryStation(
       const key = `${soc.toFixed(1)}|${on}`;
       base.display.draw(key, (g, W, H) =>
         drawReadout(g, W, H, fmt(soc), 'MWh', on ? t.battery.connected : t.battery.disconnected, on ? '#6dff9a' : '#ff8a6a', '#7fd0ff'));
-      model.update(s, dt, time);
-      base.updateMeter(s.frequencyHz, dt);
     },
   };
+  return view;
 }

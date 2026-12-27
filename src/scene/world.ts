@@ -6,6 +6,7 @@ import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferG
 import { MAT } from './materials';
 import { fbm, rng } from './noise';
 import { PARK_RADIUS, PATHS, PLACEMENTS } from './layout';
+import type { Light } from '../missions/types';
 
 /** Low afternoon sun from the south-east, behind you as you enter the park. */
 export const SUN_DIR = new THREE.Vector3(0.5, 0.52, 0.72).normalize();
@@ -117,7 +118,7 @@ function buildTerrain(): THREE.Mesh {
 }
 
 // ---------------------------------------------------------------- sea
-function buildSea(): { mesh: THREE.Mesh; update: (t: number) => void } {
+function buildSea(): { mesh: THREE.Mesh; mat: THREE.ShaderMaterial; update: (t: number) => void } {
   const geo = new THREE.PlaneGeometry(1400, 1400, 1, 1);
   geo.rotateX(-Math.PI / 2);
   const mat = new THREE.ShaderMaterial({
@@ -127,6 +128,7 @@ function buildSea(): { mesh: THREE.Mesh; update: (t: number) => void } {
       uDeep: { value: new THREE.Color('#1f5f80') },
       uShallow: { value: new THREE.Color('#3e8fa6') },
       uSky: { value: new THREE.Color('#d6e8f1') },
+      uLight: { value: 1 },
     },
     vertexShader: /* glsl */ `
       varying vec3 vWorld;
@@ -136,7 +138,7 @@ function buildSea(): { mesh: THREE.Mesh; update: (t: number) => void } {
         gl_Position = projectionMatrix * viewMatrix * w;
       }`,
     fragmentShader: /* glsl */ `
-      uniform float uTime; uniform vec3 uSun, uDeep, uShallow, uSky;
+      uniform float uTime, uLight; uniform vec3 uSun, uDeep, uShallow, uSky;
       varying vec3 vWorld;
       vec2 wave(vec2 p, vec2 d, float f, float s) {
         float ph = dot(p, d) * f + uTime * s;
@@ -152,11 +154,11 @@ function buildSea(): { mesh: THREE.Mesh; update: (t: number) => void } {
         vec3 v = normalize(cameraPosition - vWorld);
         float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
         float dist = length(vWorld.xz - cameraPosition.xz);
-        vec3 col = mix(uShallow, uDeep, smoothstep(30.0, 140.0, dist));
+        vec3 col = mix(uShallow, uDeep, smoothstep(30.0, 140.0, dist)) * uLight;
         col = mix(col, uSky, clamp(fres * 0.85, 0.0, 1.0));
         vec3 h = normalize(uSun + v);
         float spec = pow(max(dot(n, h), 0.0), 220.0) * 1.6;
-        col += vec3(1.0, 0.95, 0.85) * spec;
+        col += vec3(1.0, 0.95, 0.85) * spec * uLight;
         col = mix(col, uSky, smoothstep(120.0, 650.0, dist));
         gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>
@@ -164,7 +166,7 @@ function buildSea(): { mesh: THREE.Mesh; update: (t: number) => void } {
   });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.y = SEA_LEVEL;
-  return { mesh, update: (t) => (mat.uniforms.uTime.value = t) };
+  return { mesh, mat, update: (t) => (mat.uniforms.uTime.value = t) };
 }
 
 // ---------------------------------------------------------------- distant islands
@@ -307,8 +309,17 @@ function buildVegetation(): THREE.Group {
 }
 
 // ---------------------------------------------------------------- public
+/** Time of day: how sky, sun and sea look. */
+const LIGHTS = {
+  day: { dir: SUN_DIR, sun: '#ffdfae', power: 3.6, hemi: 0.55, env: 0.55, top: '#3f83cf', horizon: '#e3e9e6', fog: '#d6e8f1', cloud: '#ffffff', glow: 1, sea: 1, stars: 0 },
+  morning: { dir: new THREE.Vector3(0.86, 0.3, 0.42).normalize(), sun: '#ffb676', power: 3.3, hemi: 0.5, env: 0.42, top: '#6c9ad6', horizon: '#ffdcb4', fog: '#f3dcc4', cloud: '#ffdcc0', glow: 1.5, sea: 0.85, stars: 0 },
+  evening: { dir: new THREE.Vector3(-0.4, 0.62, 0.68).normalize(), sun: '#8fb0ff', power: 0.75, hemi: 0.3, env: 0.12, top: '#0b1638', horizon: '#41557f', fog: '#34466c', cloud: '#2c3a5c', glow: 0, sea: 0.22, stars: 1 },
+} satisfies Record<Light, object>;
+
 export interface World {
   sun: THREE.DirectionalLight;
+  /** Change the time of day, smoothly or at once. */
+  setLight: (light: Light, atOnce?: boolean) => void;
   update: (time: number, camera: THREE.Camera) => void;
 }
 
@@ -321,12 +332,15 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): W
       uTop: { value: new THREE.Color('#3f83cf') },
       uHorizon: { value: new THREE.Color('#e3e9e6') },
       uSun: { value: SUN_DIR.clone() },
+      uGlow: { value: 1 },
+      uCloud: { value: new THREE.Color('#ffffff') },
+      uStars: { value: 0 },
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
       void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: /* glsl */ `
-      uniform vec3 uTop, uHorizon, uSun; varying vec3 vDir;
+      uniform vec3 uTop, uHorizon, uSun, uCloud; uniform float uGlow, uStars; varying vec3 vDir;
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float noise(vec2 p) {
         vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -342,9 +356,12 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): W
         vec2 p = dir.xz / (h + 0.12) * 1.15;
         float c = smoothstep(0.50, 0.74, fbm(p));
         float shade = smoothstep(0.0, 0.35, fbm(p) - fbm(p + uSun.xz * 0.22) + 0.16);
-        vec3 cloud = mix(vec3(0.70, 0.77, 0.87), vec3(1.0, 0.985, 0.95), shade);
+        vec3 cloud = mix(vec3(0.70, 0.77, 0.87), vec3(1.0, 0.985, 0.95), shade) * uCloud;
+        vec2 sp = dir.xz / (h + 0.3) * 90.0; // a few stars in the evening
+        float star = step(0.985, hash(floor(sp))) * smoothstep(0.32, 0.0, length(fract(sp) - 0.5));
+        col += star * uStars * smoothstep(0.1, 0.4, h);
         col = mix(col, cloud, c * 0.88 * smoothstep(0.03, 0.22, h));
-        col += vec3(1.0, 0.86, 0.6) * (pow(s, 900.0) * 6.0 + pow(s, 8.0) * 0.16);
+        col += vec3(1.0, 0.86, 0.6) * (pow(s, 900.0) * 6.0 + pow(s, 8.0) * 0.16) * uGlow;
         gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>
       }`,
@@ -384,9 +401,41 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): W
   scene.add(buildIslands());
   scene.add(buildVegetation());
 
+  let target = LIGHTS.day as (typeof LIGHTS)[Light];
+  let last = 0;
+  const dir = SUN_DIR.clone(), c = new THREE.Color();
+  const blend = (k: number) => {
+    const sky = skyMat.uniforms, water = sea.mat.uniforms;
+    const num = (a: number, b: number) => a + (b - a) * k;
+    dir.lerp(target.dir, k).normalize();
+    sun.position.copy(dir).multiplyScalar(40);
+    sky.uSun.value.copy(dir);
+    water.uSun.value.copy(dir);
+    sun.color.lerp(c.set(target.sun), k);
+    sun.intensity = num(sun.intensity, target.power);
+    hemi.intensity = num(hemi.intensity, target.hemi);
+    scene.environmentIntensity = num(scene.environmentIntensity, target.env);
+    sky.uTop.value.lerp(c.set(target.top), k);
+    sky.uHorizon.value.lerp(c.set(target.horizon), k);
+    sky.uCloud.value.lerp(c.set(target.cloud), k);
+    sky.uGlow.value = num(sky.uGlow.value, target.glow);
+    sky.uStars.value = num(sky.uStars.value, target.stars);
+    (scene.fog as THREE.Fog).color.lerp(c.set(target.fog), k);
+    water.uSky.value.copy((scene.fog as THREE.Fog).color);
+    water.uLight.value = num(water.uLight.value, target.sea);
+  };
+
   return {
     sun,
-    update: (time) => sea.update(time),
+    setLight: (light, atOnce) => {
+      target = LIGHTS[light];
+      if (atOnce) blend(1);
+    },
+    update: (time) => {
+      sea.update(time);
+      blend(Math.min(1, Math.max(0, time - last) * 0.6));
+      last = time;
+    },
   };
 }
 

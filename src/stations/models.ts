@@ -55,18 +55,6 @@ function wind(): StationModel {
   const hillGeo = new THREE.SphereGeometry(0.75, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2);
   hillGeo.scale(1.1, 0.22, 0.6);
   g.add(mesh(hillGeo, MAT.grass, 0, Y, -0.2));
-  const tower = mesh(new THREE.LatheGeometry([
-    new THREE.Vector2(0.055, 0), new THREE.Vector2(0.05, 0.6), new THREE.Vector2(0.032, 1.45), new THREE.Vector2(0, 1.45),
-  ], 24), MAT.white, 0, Y + 0.12, -0.25);
-  g.add(tower);
-  const head = new THREE.Group();
-  head.position.set(0, Y + 0.12 + 1.47, -0.25);
-  g.add(head);
-  head.add(mesh(new THREE.CapsuleGeometry(0.05, 0.18, 6, 16).rotateX(Math.PI / 2), MAT.white, 0, 0, -0.02));
-  const rotor = new THREE.Group();
-  rotor.position.z = 0.13;
-  head.add(rotor);
-  rotor.add(mesh(new THREE.SphereGeometry(0.055, 16, 12).scale(1, 1, 1.4), MAT.offWhite));
   const blade = new THREE.Shape();
   blade.moveTo(-0.012, 0);
   blade.quadraticCurveTo(-0.05, 0.12, -0.022, 0.72);
@@ -74,22 +62,42 @@ function wind(): StationModel {
   blade.quadraticCurveTo(0.03, 0.3, 0.02, 0);
   blade.closePath();
   const bladeGeo = new THREE.ExtrudeGeometry(blade, { depth: 0.012, bevelEnabled: true, bevelSize: 0.004, bevelThickness: 0.004, bevelSegments: 2 });
-  for (let i = 0; i < 3; i++) {
-    const b = mesh(bladeGeo, MAT.white);
-    b.rotation.z = (i * Math.PI * 2) / 3;
-    b.rotation.y = 0.18;
-    rotor.add(b);
-  }
-  // small transformer box at the foot
-  g.add(rounded(0.18, 0.14, 0.14, 0.015, MAT.offWhite).translateX(0.45).translateY(Y + 0.1).translateZ(-0.1));
-  let angle = 0;
+  const towerGeo = new THREE.LatheGeometry([
+    new THREE.Vector2(0.055, 0), new THREE.Vector2(0.05, 0.6), new THREE.Vector2(0.032, 1.45), new THREE.Vector2(0, 1.45),
+  ], 24);
+
+  // Three separate turbines, staggered so the blades never touch.
+  const turbines = ([[-0.58, -0.36, 0.64], [0, -0.06, 0.6], [0.58, -0.36, 0.64]] as const).map(([x, z, size], i) => {
+    const one = new THREE.Group();
+    one.position.set(x, Y + (i === 1 ? 0.12 : 0.06), z);
+    one.scale.setScalar(size);
+    g.add(one);
+    one.add(mesh(towerGeo, MAT.white));
+    const head = new THREE.Group();
+    head.position.y = 1.47;
+    one.add(head);
+    head.add(mesh(new THREE.CapsuleGeometry(0.05, 0.18, 6, 16).rotateX(Math.PI / 2), MAT.white, 0, 0, -0.02));
+    const rotor = new THREE.Group();
+    rotor.position.z = 0.13;
+    rotor.rotation.z = i * 0.7;
+    head.add(rotor);
+    rotor.add(mesh(new THREE.SphereGeometry(0.055, 16, 12).scale(1, 1, 1.4), MAT.offWhite));
+    for (let k = 0; k < 3; k++) {
+      const b = mesh(bladeGeo, MAT.white);
+      b.rotation.z = (k * Math.PI * 2) / 3;
+      b.rotation.y = 0.18;
+      rotor.add(b);
+    }
+    return { rotor, speed: 0 };
+  });
   return {
     group: g,
-    update: (s, dt) => {
-      const frac = s.output.wind / 60;
-      angle += dt * (frac > 0 ? 0.6 + frac * 4.5 : 0);
-      rotor.rotation.z = -angle;
-    },
+    update: (s, dt) => turbines.forEach((w, i) => {
+      // speeds up and slows down smoothly; stronger wind turns it faster
+      const wanted = s.turbines[i] ? 0.6 + s.windiness * 3.2 : 0;
+      w.speed += (wanted - w.speed) * Math.min(1, dt * 1.1);
+      w.rotor.rotation.z -= w.speed * dt;
+    }),
   };
 }
 
@@ -331,8 +339,8 @@ function bio(): StationModel {
           p.age += dt;
           p.m.position.y += dt * 0.25;
           p.m.position.x += dt * 0.06;
-          p.m.scale.setScalar(1 + p.age * 1.6);
-          (p.m.material as THREE.MeshStandardMaterial).opacity = 0.55 * (1 - p.age / 3);
+          p.m.scale.setScalar((0.7 + frac * 1.3) * (1 + p.age * 1.6)); // more fire, bigger clouds
+          (p.m.material as THREE.MeshStandardMaterial).opacity = 0.6 * (1 - p.age / 3);
         } else p.m.visible = false;
       }
       if (spawn > 2) spawn = 2;
@@ -349,6 +357,10 @@ const WINDOW_STEPS_MW = [0.5, 4, 8, 14, 22, 32];
 function housing(): StationModel {
   const g = new THREE.Group();
   let mats: Record<string, THREE.MeshStandardMaterial> | null = null;
+  // Warm light that spills out over the garden; you see it in the evening.
+  const spill = new THREE.PointLight('#ffb561', 0, 8, 1.4);
+  spill.position.set(0, 0.55, 0.35);
+  g.add(spill);
   loadModel(housingUrl).then((m) => {
     for (const [name, mat] of Object.entries(m.materials)) {
       if (name.startsWith('window_') || name === 'lamp') mat.emissive.set('#ffb552');
@@ -371,6 +383,8 @@ function housing(): StationModel {
         mat.emissiveIntensity += (on - mat.emissiveIntensity) * 0.25;
       });
       mats.lamp.emissiveIntensity = s.delivered.housing >= 0.5 ? 2 : 0;
+      const light = Math.min(1, s.delivered.housing / 12) * 5;
+      spill.intensity += (light - spill.intensity) * 0.1;
     },
   };
 }

@@ -1,9 +1,10 @@
-// The left game panel (HTML/CSS): mission, goals with progress, grid status
-// and buttons. Plus the chapter and "mission complete" overlays.
+// The left game panel (HTML/CSS): choice of level, the current step and, once
+// numbers are introduced, the state of the grid. Plus the story banner in the
+// view and the sheets on top of it (introduction, guess, level done).
 
 import type { GridState } from '../sim/grid';
-import type { Mission } from '../missions/types';
-import type { MissionTracker } from '../missions/tracker';
+import type { Level, Question } from '../missions/types';
+import type { LevelRunner } from '../missions/runner';
 import { fmt, t } from '../i18n/sv';
 
 const $ = <T extends HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
@@ -11,28 +12,32 @@ const $ = <T extends HTMLElement>(sel: string, root: ParentNode = document) => r
 export type Quality = 'auto' | 'fast' | 'sharp';
 
 export interface PanelCallbacks {
-  onChapter: () => void;
+  onLevel: (id: string) => void;
+  onIntro: () => void;
   onRestart: () => void;
   onQuality: () => Quality;
 }
 
 export class GamePanel {
   private el = $<HTMLElement>('#panel');
-  private goalEls: Record<string, HTMLElement> = {};
+  private banner = $<HTMLElement>('#story');
+  private level!: Level;
+  private stepKey = '';
+  private shown = -1;
 
-  constructor(private mission: Mission, cb: PanelCallbacks, quality: Quality) {
+  constructor(private levels: Level[], cb: PanelCallbacks, private quality: Quality) {
     this.el.innerHTML = `
       <div class="brand"><h1>${t.gameTitle}</h1><span>${t.subtitle}</span></div>
       <section class="card">
-        <h2>${t.panel.mission} ${mission.number}</h2>
-        <p class="mission-title">${mission.title}</p>
-        <p class="mission-summary">${mission.summary}</p>
+        <h2>${t.panel.levels}</h2>
+        <div class="levels">${levels.map((l) => `<button data-level="${l.id}" title="${l.title}">${l.short}</button>`).join('')}</div>
+        <p class="mission-title"></p>
       </section>
-      <section class="card">
-        <h2>${t.panel.goals}</h2>
+      <section class="card" data-c="steps">
+        <h2>${t.panel.now}</h2>
         <ul class="goals"></ul>
       </section>
-      <section class="card">
+      <section class="card" data-c="grid">
         <h2>${t.panel.grid}</h2>
         <div class="stats">
           <span><i class="dot" style="background:var(--green)"></i>${t.panel.production}</span><span class="v" data-k="prod"></span>
@@ -46,28 +51,33 @@ export class GamePanel {
         </div>
       </section>
       <div class="buttons">
-        <button data-b="chapter">${t.panel.readChapter}</button>
+        <button data-b="intro">${t.panel.readChapter}</button>
         <button data-b="restart">${t.panel.restart}</button>
-        <button data-b="quality">${t.panel.quality}: ${t.panel.qualityNames[quality]}</button>
+        <button data-b="quality"></button>
       </div>`;
-    const ul = $<HTMLUListElement>('.goals', this.el);
-    for (const g of mission.goals) {
-      const li = document.createElement('li');
-      li.className = 'goal';
-      li.innerHTML = `<span class="box"></span><span class="text">${g.text}</span>` +
-        (g.holdSeconds ? `<div class="hold"><div></div></div><span class="hold-label"></span>` : '');
-      ul.appendChild(li);
-      this.goalEls[g.id] = li;
-    }
-    $<HTMLButtonElement>('[data-b=chapter]', this.el).onclick = (e) => { (e.target as HTMLElement).blur(); cb.onChapter(); };
-    $<HTMLButtonElement>('[data-b=restart]', this.el).onclick = (e) => { (e.target as HTMLElement).blur(); cb.onRestart(); };
-    const qb = $<HTMLButtonElement>('[data-b=quality]', this.el);
-    qb.onclick = () => { qb.blur(); this.quality = cb.onQuality(); this.shown = -1; };
-    this.quality = quality;
+    const click = (sel: string, fn: () => void) => {
+      const b = $<HTMLButtonElement>(sel, this.el);
+      b.onclick = () => { b.blur(); fn(); };
+    };
+    for (const l of levels) click(`[data-level=${l.id}]`, () => cb.onLevel(l.id));
+    click('[data-b=intro]', cb.onIntro);
+    click('[data-b=restart]', cb.onRestart);
+    click('[data-b=quality]', () => { this.quality = cb.onQuality(); this.shown = -1; });
   }
 
-  private quality: Quality = 'auto';
-  private shown = -1;
+  setLevel(level: Level, done: Set<string>): void {
+    this.level = level;
+    this.stepKey = '';
+    for (const l of this.levels) {
+      const b = $<HTMLElement>(`[data-level=${l.id}]`, this.el);
+      b.classList.toggle('current', l.id === level.id);
+      b.classList.toggle('done', done.has(l.id));
+    }
+    $<HTMLElement>('.mission-title', this.el).textContent = level.title;
+    $<HTMLElement>('[data-c=steps]', this.el).hidden = level.steps.length === 0;
+    $<HTMLElement>('[data-c=grid]', this.el).hidden = level.look !== 'mw';
+  }
+
   /** Graphics button text; shows the resolution when it is below 100 %. */
   showSharpness(share: number): void {
     if (share === this.shown) return;
@@ -76,18 +86,38 @@ export class GamePanel {
       `${t.panel.quality}: ${t.panel.qualityNames[this.quality]}${share < 1 ? ` (${Math.round(share * 100)} %)` : ''}`;
   }
 
-  update(s: GridState, tracker: MissionTracker): void {
-    for (const g of this.mission.goals) {
-      const p = tracker.progress[g.id];
-      const li = this.goalEls[g.id];
-      li.classList.toggle('done', p.done);
-      li.classList.toggle('active', p.active);
-      $<HTMLElement>('.box', li).textContent = p.done ? '✓' : '';
-      if (g.holdSeconds) {
-        $<HTMLElement>('.hold > div', li).style.width = `${(p.held / g.holdSeconds) * 100}%`;
-        $<HTMLElement>('.hold-label', li).textContent = p.done ? t.panel.done : `${fmt(p.held, 1)} / ${g.holdSeconds} ${t.panel.seconds}`;
+  update(s: GridState, runner: LevelRunner): void {
+    this.updateSteps(runner);
+    if (this.level.look === 'mw') this.updateGrid(s);
+  }
+
+  private updateSteps(r: LevelRunner): void {
+    const step = r.step, fb = r.feedback;
+    const playing = !!step && r.phase === 'play';
+    const key = [r.index, r.phase, !!fb].join();
+    if (key !== this.stepKey) {
+      this.stepKey = key;
+      // Only finished steps and the current one: what comes next is a surprise.
+      const visible = this.level.steps.slice(0, r.index + (playing ? 1 : 0));
+      $<HTMLElement>('.goals', this.el).innerHTML = visible.map((g, i) => {
+        const done = i < r.index;
+        return `<li class="goal ${done ? 'done' : 'active'}"><span class="box">${done ? '✓' : ''}</span><span class="text">${g.goal}</span>${done ? '' : '<div class="hold"><div></div></div>'}</li>`;
+      }).join('');
+      this.banner.hidden = !playing;
+      if (playing) {
+        this.banner.innerHTML = `<p>${step.story}</p><p class="todo">${step.goal}</p>` +
+          (fb ? `<p class="feedback ${fb.right ? 'right' : ''}"><b>${fb.right ? t.guess.wasRight : t.guess.wasWrong}</b> ${fb.text}</p>` : '') +
+          '<div class="hold"><div></div></div>';
       }
     }
+    if (!playing) return;
+    const share = `${Math.min(1, r.held / step.holdSeconds) * 100}%`;
+    for (const bar of [this.el.querySelector('.goal.active .hold > div'), this.banner.querySelector('.hold > div')]) {
+      if (bar) (bar as HTMLElement).style.width = share;
+    }
+  }
+
+  private updateGrid(s: GridState): void {
     const set = (k: string, v: string) => ($<HTMLElement>(`[data-k=${k}]`, this.el).textContent = v);
     const missing = s.undelivered.housing + s.undelivered.factory + s.undelivered.hospital;
     set('prod', `${fmt(s.productionMW)} MW`);
@@ -104,10 +134,12 @@ export class GamePanel {
   }
 }
 
-/** Show an overlay sheet; returns a function that closes it. */
-function showSheet(html: string, actions: { label: string; primary?: boolean; onClick: () => void }[]) {
+interface Action { label: string; primary?: boolean; onClick: () => void }
+
+/** Show a sheet over the view with one or more buttons. */
+function showSheet(html: string, actions: Action[], stacked = false) {
   const ov = $<HTMLElement>('#overlay');
-  ov.innerHTML = `<div class="sheet">${html}<div class="actions"></div></div>`;
+  ov.innerHTML = `<div class="sheet">${html}<div class="actions ${stacked ? 'stacked' : ''}"></div></div>`;
   const act = $<HTMLElement>('.actions', ov);
   for (const a of actions) {
     const b = document.createElement('button');
@@ -123,23 +155,29 @@ export function overlayOpen(): boolean {
   return !$<HTMLElement>('#overlay').hidden;
 }
 
-export function showChapter(m: Mission, onStart: () => void, firstTime: boolean) {
-  const legend = `<div class="legend">
-    <span><i class="dot" style="background:var(--green)"></i>${t.kind.production}</span>
-    <span><i class="dot" style="background:var(--orange)"></i>${t.panel.delivered}</span>
-    <span><i class="dot" style="background:var(--yellow)"></i>${t.panel.missing}</span></div>`;
+const kicker = (l: Level) => (l.steps.length ? `<div class="kicker">${t.panel.level} ${l.short}</div>` : '');
+
+export function showIntro(l: Level, onStart: () => void, firstTime: boolean) {
   showSheet(
-    `<div class="kicker">${t.panel.mission} ${m.number}</div><h2>${m.title}</h2>${m.chapter.map((p) => `<p>${p}</p>`).join('')}${legend}`,
+    `${kicker(l)}<h2>${l.title}</h2>${l.intro.map((p) => `<p>${p}</p>`).join('')}`,
     [{ label: firstTime ? t.start.begin : t.start.continue, primary: true, onClick: onStart }],
   );
 }
 
-export function showComplete(onAgain: () => void, onContinue: () => void) {
+export function showGuess(q: Question, onAnswer: (i: number) => void) {
   showSheet(
-    `<p class="big">💡</p><h2 style="text-align:center">${t.complete.title}</h2><p style="text-align:center">${t.complete.text}</p>`,
+    `<div class="kicker">${t.guess.kicker}</div><h2 class="question">${q.text}</h2>`,
+    [t.guess.left, t.guess.stays, t.guess.right].map((label, i) => ({ label, onClick: () => onAnswer(i) })),
+    true,
+  );
+}
+
+export function showDone(l: Level, next: Level | undefined, onAgain: () => void, onNext: () => void) {
+  showSheet(
+    `<p class="big">💡</p><h2 style="text-align:center">${t.complete.title}</h2><p>${l.learned}</p>`,
     [
       { label: t.complete.again, onClick: onAgain },
-      { label: t.complete.keepPlaying, primary: true, onClick: onContinue },
+      ...(next ? [{ label: next.steps.length ? t.complete.next : t.complete.free, primary: true, onClick: onNext }] : []),
     ],
   );
 }

@@ -16,6 +16,8 @@ export interface GaugeOptions {
   labels?: boolean;
   /** Scale factor for line widths and text. */
   k?: number;
+  /** No numbers: just yellow (too little), green (balance) and orange (too much). */
+  simple?: boolean;
   /** Decimals on the scale labels (default 0). */
   decimals?: number;
   /** Number of labelled steps on each side of nominal (default 6 over the whole scale). */
@@ -31,6 +33,19 @@ export function drawGauge(g: CanvasRenderingContext2D, o: GaugeOptions): void {
   g.lineWidth = 6 * k; g.strokeStyle = '#3d4248'; g.stroke();
   const span = Math.PI * 0.75; // ±135°
   const ang = (x: number) => -Math.PI / 2 + ((x - nominal) / (max - min)) * 2 * span;
+  if (o.simple) {
+    const band = r * 0.26, rr = r - band / 2 - 2 * k;
+    g.lineWidth = band;
+    for (const [from, to, color] of [
+      [min, nominal - okBand, '#ffd23a'], [nominal - okBand, nominal + okBand, '#35b45f'], [nominal + okBand, max, '#f08a24'],
+    ] as const) {
+      g.strokeStyle = color;
+      g.beginPath(); g.arc(cx, cy, rr, ang(from), ang(to)); g.stroke();
+    }
+    drawNeedle(g, cx, cy, r, ang(Math.min(max, Math.max(min, o.value))), 0.06);
+    g.restore();
+    return;
+  }
   // green band around nominal, orange far away from it
   g.lineWidth = 18 * k;
   g.strokeStyle = '#7cc47f';
@@ -59,16 +74,18 @@ export function drawGauge(g: CanvasRenderingContext2D, o: GaugeOptions): void {
   }
   g.font = `700 ${Math.round(r * 0.2)}px system-ui, sans-serif`;
   g.fillText(o.unit, cx, cy + r * 0.45);
-  // needle
-  const a = ang(Math.min(max, Math.max(min, o.value)));
+  drawNeedle(g, cx, cy, r, ang(Math.min(max, Math.max(min, o.value))), 0.045);
+  g.restore();
+}
+
+function drawNeedle(g: CanvasRenderingContext2D, cx: number, cy: number, r: number, a: number, width: number): void {
   g.strokeStyle = '#c8322a';
-  g.lineWidth = Math.max(3, r * 0.045);
+  g.lineWidth = Math.max(3, r * width);
   g.lineCap = 'round';
   g.beginPath();
   g.moveTo(cx - Math.cos(a) * r * 0.12, cy - Math.sin(a) * r * 0.12);
   g.lineTo(cx + Math.cos(a) * (r * 0.9), cy + Math.sin(a) * (r * 0.9));
   g.stroke();
   g.fillStyle = '#2b2f33';
-  g.beginPath(); g.arc(cx, cy, r * 0.08, 0, Math.PI * 2); g.fill();
-  g.restore();
+  g.beginPath(); g.arc(cx, cy, r * (width + 0.035), 0, Math.PI * 2); g.fill();
 }

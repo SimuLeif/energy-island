@@ -6,10 +6,11 @@ import { mountNav } from './site/nav';
 import './style.css';
 
 mountNav();
-import { createGrid, setSetpoint, step, type GridState } from './sim/grid';
+import { createGrid, DEFAULT_SETTINGS, setSetpoint, setTurbine, step, type GridState, type GridSettings } from './sim/grid';
 import { H2_CAPACITY_MWH, STATIONS, type SliderId, type StationId } from './sim/stations';
-import { MISSIONS } from './missions/mission1';
-import { MissionTracker } from './missions/tracker';
+import { LEVELS } from './missions/levels';
+import { LevelRunner } from './missions/runner';
+import type { Level } from './missions/types';
 import { buildWorld, heightAt } from './scene/world';
 import { PLACEMENTS, PLAYER_START } from './scene/layout';
 import { buildStation, type StationView } from './stations/station';
@@ -19,7 +20,7 @@ import { buildFlows } from './scene/flows';
 import { buildPicture } from './scene/render';
 import { AutoQuality, type DrawLevel } from './scene/autoquality';
 import { Player } from './scene/player';
-import { GamePanel, overlayOpen, showChapter, showComplete, type Quality } from './ui/panel';
+import { GamePanel, overlayOpen, showDone, showGuess, showIntro, type Quality } from './ui/panel';
 import { fmt, t } from './i18n/sv';
 
 const SIM_HZ = 20;
@@ -55,7 +56,7 @@ const anchors = Object.fromEntries([...stations].map(([id, v]) => [id, v.anchor]
 const flows = buildFlows(anchors, gridPanel.radius);
 scene.add(flows.group);
 
-const interactables: THREE.Object3D[] = [...stations.values()].flatMap((s) => s.interactables);
+let interactables: THREE.Object3D[] = [];
 
 // ------------------------------------------------------------------ player
 const player = new Player(camera, renderer.domElement, [
@@ -65,18 +66,42 @@ const player = new Player(camera, renderer.domElement, [
 player.place(PLAYER_START.x, PLAYER_START.z, PLAYER_START.yaw);
 
 // ------------------------------------------------------------------ game state
-const mission = MISSIONS[0];
-let grid: GridState = createGrid();
-mission.setup(grid);
-let tracker = new MissionTracker(mission);
-let completeShown = false;
+const DKEY = 'energy-island.done';
+const done = new Set<string>((() => {
+  try { return JSON.parse(localStorage.getItem(DKEY) ?? '[]') as string[]; } catch { return []; }
+})());
 
-function restart() {
+let level: Level = LEVELS[0];
+let grid: GridState = createGrid();
+let runner = new LevelRunner(level);
+let settings: GridSettings = DEFAULT_SETTINGS;
+let doneShown = false;
+let doneFor = 0; // seconds since the level was completed
+
+/** Start (or restart) a level. */
+function loadLevel(id: string) {
+  level = LEVELS.find((l) => l.id === id) ?? LEVELS[0];
+  settings = { ...DEFAULT_SETTINGS, balanceToleranceMW: level.toleranceMW };
   grid = createGrid();
-  mission.setup(grid);
-  tracker = new MissionTracker(mission);
-  completeShown = false;
+  level.setup(grid);
+  runner = new LevelRunner(level);
+  doneShown = false;
+  doneFor = 0;
+  grabbing = null;
+  // let the needle settle, so the level starts in a steady state
+  for (let i = 0; i < 200; i++) step(grid, 1 / SIM_HZ, settings);
+  for (const [sid, v] of stations) v.setLook(level.look, level.unlocked.includes(sid));
+  interactables = [...stations.values()].flatMap((v) => v.interactables);
+  gridPanel.setLook(level.look);
+  world.setLight(level.light, true);
+  panel.setLevel(level, done);
   player.place(PLAYER_START.x, PLAYER_START.z, PLAYER_START.yaw);
+}
+
+function openLevel(id: string) {
+  loadLevel(id);
+  document.exitPointerLock();
+  showIntro(level, () => player.lock(), true);
 }
 
 // ------------------------------------------------------------------ quality
@@ -121,9 +146,10 @@ try {
 } catch { /* older browsers: resize() uses the rounded size */ }
 addEventListener('resize', resize);
 
-const panel = new GamePanel(mission, {
-  onChapter: () => { document.exitPointerLock(); showChapter(mission, () => player.lock(), false); },
-  onRestart: () => restart(),
+const panel = new GamePanel(LEVELS, {
+  onLevel: openLevel,
+  onIntro: () => { document.exitPointerLock(); showIntro(level, () => player.lock(), false); },
+  onRestart: () => openLevel(level.id),
   onQuality: () => {
     quality = quality === 'auto' ? 'fast' : quality === 'fast' ? 'sharp' : 'auto';
     try { localStorage.setItem(QKEY, quality); } catch { /* ignore */ }
@@ -151,7 +177,7 @@ function pick() {
   const info = hit?.object.userData.interact as Interactable | undefined;
   const next = info ? { view: stations.get(info.stationId as StationId)!, info, point: hit.point } : null;
   if (hovered?.view !== next?.view) hovered?.view.setHover(false);
-  next?.view.setHover(true);
+  next?.view.setHover(true, info?.index);
   hovered = next;
 }
 
@@ -162,6 +188,10 @@ renderer.domElement.addEventListener('mousedown', (e) => {
   if (!player.locked) { player.lock(); return; }
   if (e.button !== 0 || !hovered) return;
   const { info, view: sv, point } = hovered;
+  if (info.role === 'switch' && info.index !== undefined) {
+    setTurbine(grid, info.index, !grid.turbines[info.index]);
+    return;
+  }
   if (info.role === 'switch') {
     grid.battery.connected = !grid.battery.connected;
     message = { text: grid.battery.connected ? t.help.batteryOn : t.help.batteryOff, until: performance.now() + 3500 };
@@ -200,7 +230,13 @@ function updateHud() {
   if (locked && active) {
     const id = active.id;
     let line: string;
-    if (id === 'battery') {
+    const turbine = hovered?.info.index;
+    if (id === 'wind') {
+      line = turbine === undefined ? `<b>${t.stations.wind}</b>`
+        : `<b>${t.wind.turbine} ${turbine + 1}</b> · ${grid.turbines[turbine] ? t.wind.running : t.wind.stopped}`;
+    } else if (level.look === 'lamps') {
+      line = `<b>${t.stations[id]}</b>`;
+    } else if (id === 'battery') {
       line = `<b>${t.stations.battery}</b> · ${fmt(grid.battery.socMWh)} / 40 MWh`;
     } else {
       const min = STATIONS[id].minMW;
@@ -214,9 +250,28 @@ function updateHud() {
 
   let h: string = locked ? t.help.locked : t.help.unlocked;
   if (grabbing) h = t.help.grabbing;
-  else if (hovered) h = hovered.info.role === 'switch' ? t.help.hoverBattery : t.help.hoverSlider;
+  else if (hovered) h = hovered.info.index !== undefined ? t.help.hoverTurbine : hovered.info.role === 'switch' ? t.help.hoverBattery : level.look === 'lamps' ? t.help.hoverLamps : t.help.hoverSlider;
   if (message && performance.now() < message.until) h = message.text;
   help.textContent = h;
+}
+
+// ------------------------------------------------------------------ pointer to the station in question
+const marker = new THREE.Mesh(
+  new THREE.ConeGeometry(0.15, 0.3, 24).rotateX(Math.PI),
+  new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#3f97ff', emissiveIntensity: 1.6, roughness: 0.5 }),
+);
+marker.visible = false;
+scene.add(marker);
+
+function updateMarker() {
+  const target = runner.phase === 'play' ? runner.step?.target : undefined;
+  marker.visible = false;
+  if (!target) return;
+  const p = stations.get(target)!.group.localToWorld(new THREE.Vector3(SIGN_POS.x, 0, SIGN_POS.z));
+  // no need to point when you are already there
+  if (Math.hypot(p.x - camera.position.x, p.z - camera.position.z) < 2.2) return;
+  marker.visible = true;
+  marker.position.set(p.x, p.y + 2.05 + Math.sin(time * 3) * 0.09, p.z);
 }
 
 // ------------------------------------------------------------------ main loop
@@ -230,14 +285,27 @@ function frame() {
   simAcc += dt;
   while (simAcc >= 1 / SIM_HZ) {
     simAcc -= 1 / SIM_HZ;
-    step(grid, 1 / SIM_HZ);
-    tracker.update(grid, 1 / SIM_HZ);
+    step(grid, 1 / SIM_HZ, settings);
+    // the story waits while a sheet is open
+    if (!overlayOpen()) runner.update(grid, 1 / SIM_HZ);
   }
-  if (tracker.completed && !completeShown) {
-    completeShown = true;
+  if (runner.phase === 'ask' && !overlayOpen()) {
     grabbing = null;
     document.exitPointerLock();
-    showComplete(() => { restart(); player.lock(); }, () => player.lock());
+    showGuess(runner.step!.question!, (i) => { runner.answer(i); player.lock(); });
+  }
+  if (runner.phase === 'play' && runner.step?.light) world.setLight(runner.step.light);
+  if (runner.completed) doneFor += dt;
+  // a moment to look at the result before the sheet comes
+  if (doneFor > 2.5 && !doneShown) {
+    doneShown = true;
+    grabbing = null;
+    done.add(level.id);
+    try { localStorage.setItem(DKEY, JSON.stringify([...done])); } catch { /* ignore */ }
+    panel.setLevel(level, done);
+    document.exitPointerLock();
+    const next = LEVELS[LEVELS.indexOf(level) + 1];
+    showDone(level, next, () => openLevel(level.id), () => openLevel(next.id));
   }
 
   player.update(dt);
@@ -246,7 +314,8 @@ function frame() {
   gridPanel.update(grid, dt, time);
   flows.update(grid, time);
   world.update(time, camera);
-  panel.update(grid, tracker);
+  panel.update(grid, runner);
+  updateMarker();
   updateHud();
 
   if (frameNo++ % 2 === 0) renderer.shadowMap.needsUpdate = true;
@@ -261,13 +330,16 @@ function frame() {
 }
 
 resize();
-showChapter(mission, () => player.lock(), true);
+openLevel((LEVELS.find((l) => l.steps.length && !done.has(l.id)) ?? LEVELS[0]).id);
 requestAnimationFrame(frame);
 
 // Handle for automated tests (Playwright) and curious developers.
 (window as unknown as { __game: unknown }).__game = {
   get grid() { return grid; },
-  get tracker() { return tracker; },
+  get runner() { return runner; },
+  open: openLevel,
+  setTurbine: (i: number, on: boolean) => setTurbine(grid, i, on),
+  answer: (i: number) => runner.answer(i),
   /** What one frame costs to draw. */
   cost: () => {
     renderer.info.autoReset = false;
@@ -280,6 +352,22 @@ requestAnimationFrame(frame);
   setSetpoint: (id: SliderId, mw: number) => setSetpoint(grid, id, mw),
   setBattery: (on: boolean) => { grid.battery.connected = on; },
   teleport: (x: number, z: number, yaw: number, pitch = -0.12) => { player.place(x, z, yaw); player.pitch = pitch; },
+  /** Stand at a station and put the crosshair on its n-th control. */
+  aimAt: (id: StationId, n = 0) => {
+    const sv = stations.get(id)!;
+    const stand = sv.group.localToWorld(new THREE.Vector3(SIGN_POS.x, 0, SIGN_POS.z + 0.6));
+    const to = sv.interactables[n].getWorldPosition(new THREE.Vector3());
+    const dx = to.x - stand.x, dz = to.z - stand.z;
+    player.place(stand.x, stand.z, Math.atan2(-dx, -dz));
+    player.pitch = Math.atan2(to.y - heightAt(stand.x, stand.z) - 1.65, Math.hypot(dx, dz));
+  },
+  /** Let the game time run ahead (for tests on slow machines). */
+  skip: (seconds: number) => {
+    for (let i = 0; i < seconds * SIM_HZ; i++) {
+      step(grid, 1 / SIM_HZ, settings);
+      if (!overlayOpen()) runner.update(grid, 1 / SIM_HZ);
+    }
+  },
   /** Stand in front of a station's control sign, looking in toward the tower. */
   standAt: (id: StationId, back = 0.7, pitch = -0.35) => {
     const sv = stations.get(id)!;

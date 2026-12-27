@@ -25,6 +25,8 @@ import {
   H2_CAPACITY_MWH,
   PRODUCERS,
   STATIONS,
+  TURBINE_MW,
+  TURBINES,
   type ConsumerId,
   type ProducerId,
   type SliderId,
@@ -78,7 +80,14 @@ export interface HydrogenState {
   powerMW: number;
 }
 
+/** How fast wind production changes when a turbine starts or stops, MW per second. */
+export const WIND_RAMP_MW_PER_S = 8;
+
 export interface GridState {
+  /** Which wind turbines are running. */
+  turbines: boolean[];
+  /** How hard it blows: 0 = calm, 1 = every turbine gives full power. */
+  windiness: number;
   /** Elapsed simulated time in seconds. */
   time: number;
   /** Set points from the sliders, MW. */
@@ -115,6 +124,8 @@ const zeroConsumers = (): Record<ConsumerId, number> => ({ housing: 0, factory: 
 export function createGrid(init?: Partial<{ battery: Partial<BatteryState>; hydrogen: Partial<HydrogenState> }>): GridState {
   return {
     time: 0,
+    turbines: Array(TURBINES).fill(false),
+    windiness: 1,
     setpoint: { ...zeroProducers(), ...zeroConsumers(), hydrogen: 0 },
     output: zeroProducers(),
     demand: zeroConsumers(),
@@ -138,6 +149,12 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 /** Change a slider set point, clamped to the station's range. */
 export function setSetpoint(state: GridState, id: SliderId, mw: number): void {
   state.setpoint[id] = clamp(mw, STATIONS[id].minMW ?? 0, STATIONS[id].maxMW);
+}
+
+/** Start or stop one wind turbine. */
+export function setTurbine(state: GridState, index: number, on: boolean): void {
+  state.turbines[index] = on;
+  setSetpoint(state, 'wind', state.turbines.filter(Boolean).length * TURBINE_MW);
 }
 
 /** Share `available` MW between consumers according to the policy. */
@@ -168,10 +185,17 @@ export function allocate(
 export function step(state: GridState, dt: number, settings: GridSettings = DEFAULT_SETTINGS): void {
   state.time += dt;
 
-  // Production follows set points (weather limits come in later missions).
+  // Production follows the controls. Wind also depends on how hard it blows,
+  // and turbines need a moment to speed up or stop.
   let production = 0;
   for (const id of PRODUCERS) {
-    state.output[id] = state.setpoint[id];
+    if (id === 'wind') {
+      const change = state.setpoint.wind * state.windiness - state.output.wind;
+      const max = WIND_RAMP_MW_PER_S * dt;
+      state.output.wind += clamp(change, -max, max);
+    } else {
+      state.output[id] = state.setpoint[id];
+    }
     production += state.output[id];
   }
 

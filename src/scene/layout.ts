@@ -18,7 +18,8 @@ export interface Placement {
 export const RING_RADIUS = 8.4;
 
 // An even ring: one station every 45°, measured from south (+Z, the entrance)
-// toward east (+X). The entrance path comes in between biopower and battery.
+// toward east (+X). The entrance path comes in between biopower and
+// wind, next to the village: the first levels only need those three.
 // The tower's four faces point at ±45° and ±135°, so each station sees one
 // face from a slight angle.
 const ring = (id: StationId, deg: number): Placement => {
@@ -30,8 +31,8 @@ export const PLACEMENTS: Placement[] = [
   ring('bio', -22.5),
   ring('hydrogen', -67.5),
   ring('solar', -112.5),
-  ring('wind', -157.5),
-  ring('battery', 22.5),
+  ring('battery', -157.5),
+  ring('wind', 22.5),
   ring('housing', 67.5),
   ring('factory', 112.5),
   ring('hospital', 157.5),
@@ -61,7 +62,7 @@ export const PATHS: [number, number][][] = [
     }
     return [ring];
   })(),
-  // a path in to the tower between bio and battery, and one toward the shore
+  // a path in to the tower between bio and wind, and one toward the shore
   [[0, WALK_RING], [0.3, 5], [0, 1.6]],
   [[0, -WALK_RING], [-0.8, -12], [0, -19]],
 ];

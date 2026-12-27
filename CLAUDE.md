@@ -27,20 +27,30 @@ Web-based 3D first-person game about balancing electricity production and consum
 
 ## Simulation (`src/sim/`, no rendering imports)
 
-- Fixed 20 Hz tick. Production follows set points (weather limits come in later missions).
+- Fixed 20 Hz tick. Production follows the controls; wind also depends on `windiness`.
 - Shortage: what exists is shared proportionally (or hospital first, as a setting). The rest is "undelivered" and shown blinking yellow.
 - Frequency is driven by **production − demand**, so a shortage also pulls frequency below 50 Hz: df/dt = ΔP/(2·H·S)·f0 − D·(f − f0), with H = 4 s, S = 100 MVA, D = 0.65, clamped to 47–53 Hz. Voltage is about ±1 V per MW of mismatch, with a lag.
 - Balanced = |production − demand| ≤ 0.5 MW.
 - Hydrogen: slider −30…+30 MW. Tank 600 MWh (energy content), starts at 400. Electrolyser efficiency 65 %, fuel cell 55 %, so about 36 % comes back. Fuel cell output counts as station production. The electrolyser counts as demand and takes its power before consumers.
-- Battery: ±20 MW, 0–40 MWh. The player can connect or disconnect it at any time, including in mission 1. When connected it acts as an automatic buffer (mode 'auto'): it covers the mismatch between station production and demand within its limits. `stationProductionMW` and `stationMismatchMW` ignore the battery. Mission 1's goals use those, so the battery can't complete the mission for the player.
+- Battery: ±20 MW, 0–40 MWh. The player can connect or disconnect it at any time, in free play. When connected it acts as an automatic buffer (mode 'auto'): it covers the mismatch between station production and demand within its limits. `stationProductionMW` and `stationMismatchMW` ignore the battery.
 
 ## Stations
 
 Wind 60 MW, Solar 35 MW, Biopower 30 MW, Hydrogen −30…+30 MW (tank 600 MWh), Housing 45 MW, Factory 45 MW, Hospital 10 MW, Battery ±20 MW / 40 MWh (a connect switch, not a slider).
 
-## Missions
+## Core idea and levels (agreed with the user)
 
-Mission 1, "Tänd bostäderna" ("Light up the housing"), is built. A full mission progression is still to be planned with the user. Candidates: reading the grid panel, overproduction, shortage and priority, weather-limited wind and solar, the battery as a buffer, a full day on the island, free play.
+**Learning goal: production and consumption must be in balance.** In the user's first game students only matched numbers (12 = 12) without understanding what produced or consumed. Therefore:
+
+- **No numbers in the first levels** (`look: 'lamps'`): only the needle (yellow = too little, green = balance, orange = too much), words on the tower, a row of ten lamps per station (share of that station's own maximum, so lamps cannot be matched between stations) and what the models visibly do.
+- **Consumption changes for reasons you can see** (the village wakes up); students do not set it themselves, except in free play.
+- **Small levels, one new idea each**, a minute or two. Students sometimes **guess first** which way the needle goes. The world waits until balance is found: no countdown, no failure.
+- MW comes in at a later level as a new tool. After that comes **"Kabeln är av"** (the cable got cut): the island leans on the cable to Sweden, loses it and has to manage alone.
+
+Built: 1 *Tänd byn* (evening, start a turbine), 2 *För mycket?* (one turbine too many), 3 *Morgonkaffe* (the village wakes up, then goes to work; biopower follows), and *Fri lek* (everything unlocked, with MW).
+Planned next: the wind drops; the factory starts; night and day with the battery; MW introduced; the cable got cut; hydrogen; who gets power first; a whole day. Earlier plans with twelve or six big missions are replaced by this.
+
+Code: levels are data in `src/missions/levels.ts`, played by `LevelRunner` (`runner.ts`, tested). All level texts are in `src/i18n/sv.ts`. Wind = three turbines started one by one (`setTurbine`), output = running turbines × 20 MW × `windiness`. Light presets (evening, morning, day) are in `world.ts`.
 
 ## Future (don't block)
 
@@ -50,4 +60,4 @@ Certificate with the student's name (like Autolab), English UI, sounds, Blender 
 
 - The user has limited programming experience. Explain changes in plain language ("what you'll see when you play").
 - Keep `npm run build` and `npm test` green.
-- Prefer small, playable increments. Check visuals with Playwright screenshots (headless Chromium renders WebGL).
+- Prefer small, playable increments. `window.__game` has test helpers (`open`, `aimAt`, `skip`, `answer`); pointer lock works in headless Chromium, but real mouse input freezes while locked, so dispatch `MouseEvent`s on the canvas instead. Check visuals with Playwright screenshots (headless Chromium renders WebGL).

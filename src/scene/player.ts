@@ -31,6 +31,8 @@ export class Player {
     addEventListener('blur', () => this.keys.clear());
     document.addEventListener('mousemove', (e) => {
       if (!this.locked || !this.lookEnabled) return;
+      // browsers can report one huge jump right after the mouse is captured
+      if (Math.abs(e.movementX) > 300 || Math.abs(e.movementY) > 200) return;
       this.yaw -= e.movementX * SENS;
       this.pitch = THREE.MathUtils.clamp(this.pitch - e.movementY * SENS, -1.45, 1.3);
     });

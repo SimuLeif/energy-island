@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allocate, createGrid, NOMINAL_HZ, setSetpoint, step } from '../src/sim/grid';
-import { mission1 } from '../src/missions/mission1';
-import { MissionTracker } from '../src/missions/tracker';
+import { allocate, createGrid, NOMINAL_HZ, setSetpoint, setTurbine, step } from '../src/sim/grid';
 
 const run = (s: ReturnType<typeof createGrid>, seconds: number, dt = 0.05) => {
   for (let t = 0; t < seconds; t += dt) step(s, dt);
@@ -44,6 +42,23 @@ describe('grid simulation', () => {
     expect(s.frequencyHz).toBeGreaterThan(50.5);
     expect(s.voltageV).toBeGreaterThan(230);
     expect(s.frequencyHz).toBeLessThanOrEqual(53);
+  });
+
+  it('turbines start one by one, take a moment, and depend on the wind', () => {
+    const s = createGrid();
+    s.windiness = 0.5;
+    setTurbine(s, 0, true);
+    step(s, 0.05);
+    expect(s.output.wind).toBeGreaterThan(0);
+    expect(s.output.wind).toBeLessThan(5);
+    run(s, 5);
+    expect(s.output.wind).toBeCloseTo(10);
+    setTurbine(s, 2, true);
+    run(s, 5);
+    expect(s.output.wind).toBeCloseTo(20);
+    s.windiness = 0;
+    run(s, 5);
+    expect(s.output.wind).toBeCloseTo(0);
   });
 
   it('clamps set points to station limits', () => {
@@ -140,54 +155,5 @@ describe('grid simulation', () => {
     run(s, 1);
     expect(s.battery.powerMW).toBe(0);
     expect(s.battery.socMWh).toBe(20);
-  });
-});
-
-describe('mission 1', () => {
-  it('battery alone does not complete the mission', () => {
-    const s = createGrid();
-    mission1.setup(s);
-    s.battery.connected = true;
-    const tr = new MissionTracker(mission1);
-    setSetpoint(s, 'housing', 12);
-    for (let t = 0; t < 15; t += 0.05) { step(s, 0.05); tr.update(s, 0.05); }
-    expect(s.delivered.housing).toBeCloseTo(12);
-    expect(tr.progress.delivered.done).toBe(false);
-    expect(tr.completed).toBe(false);
-  });
-
-  it('is completed by 12 MW wind to 12 MW housing held for 10 s', () => {
-    const s = createGrid();
-    mission1.setup(s);
-    const tr = new MissionTracker(mission1);
-    const tick = (sec: number) => {
-      for (let t = 0; t < sec; t += 0.05) {
-        step(s, 0.05);
-        tr.update(s, 0.05);
-      }
-    };
-    setSetpoint(s, 'housing', 12);
-    tick(1);
-    expect(tr.progress.demand.done).toBe(true);
-    expect(tr.progress.delivered.done).toBe(false);
-    setSetpoint(s, 'wind', 12);
-    tick(5);
-    expect(tr.progress.delivered.done).toBe(true);
-    expect(tr.completed).toBe(false);
-    tick(5.2);
-    expect(tr.completed).toBe(true);
-  });
-
-  it('hold timer restarts when balance breaks', () => {
-    const s = createGrid();
-    const tr = new MissionTracker(mission1);
-    setSetpoint(s, 'housing', 12);
-    setSetpoint(s, 'wind', 12);
-    for (let t = 0; t < 6; t += 0.05) { step(s, 0.05); tr.update(s, 0.05); }
-    expect(tr.progress.hold.held).toBeGreaterThan(5);
-    setSetpoint(s, 'wind', 20);
-    step(s, 0.05); tr.update(s, 0.05);
-    expect(tr.progress.hold.held).toBe(0);
-    expect(tr.completed).toBe(false);
   });
 });

@@ -52,7 +52,7 @@ export const TECH: Tech[] = [
     heat: 'En del av solenergin blir värme i panelen. Högre celltemperatur sänker normalt den elektriska verkningsgraden.',
     role: 'Ger utsläppsfri men väderberoende produktion dagtid. Behöver kombineras med reglerbar produktion eller lagring.',
     lab: 'Labbets solceller syns på Driftsidan. Produktionen följer dagsljuset och når sin topp mitt på dagen.',
-    island: 'Solcellsparken kan ge upp till 35 MW. I uppdrag 1 ger den exakt det du ställer in. I senare uppdrag bestämmer vädret hur mycket som finns att få.',
+    island: 'Solcellsparken kan ge upp till 35 MW. I fri lek ger den exakt det du ställer in. I senare nivåer bestämmer vädret hur mycket som finns att få.',
     facts: [
       'Vanliga kiselpaneler gör el av ungefär 18–23 % av solljuset som träffar dem.',
       'På Åland ger solen mest el från maj till augusti och mycket lite i december och januari.',
@@ -67,7 +67,7 @@ export const TECH: Tech[] = [
     heat: 'Friktion, generatorförluster och kraftelektronik ger värme som måste ledas bort. Huvuddelen av vindens energi passerar dock turbinen.',
     role: 'Kan producera under hela dygnet men varierar med vinden. Omriktarstyrningen avgör hur turbinen bidrar till spänning och frekvens.',
     lab: 'Labbets vindkraftverk syns på Driftsidan och producerar även när solen inte gör det.',
-    island: 'Vindkraften är öns största kraftkälla, upp till 60 MW. Rotorn snurrar fortare ju mer den producerar.',
+    island: 'Vindkraften är öns största kraftkälla: tre vindkraftverk som du startar ett i taget. Tillsammans ger de upp till 60 MW när det blåser ordentligt.',
     facts: [
       'Effekten ökar ungefär med vindhastigheten i kubik: dubbelt så mycket vind ger ungefär åtta gånger så mycket effekt, upp till turbinens maxeffekt.',
       'Vindkraft är Ålands största egna elkälla.',
@@ -95,7 +95,7 @@ export const TECH: Tech[] = [
     heat: 'En stor del av bränsleenergin lämnar systemet som värme i kylning och avgaser. Värmen kan återvinnas i ett kraftvärmesystem.',
     role: 'Ger planerbar effekt och stabilitet när sol och vind inte räcker, men orsakar bränsleförbrukning och koldioxidutsläpp.',
     lab: 'Dieselgeneratorn står i standby och startar vid stora laster. Driftsidan räknar hur mycket koldioxid den har släppt ut under dygnet.',
-    island: 'Finns inte på ön än. Den kan komma i ett senare uppdrag som reservkraft, med en mätare för koldioxidutsläppen.',
+    island: 'Finns inte på ön än. Den kan komma i en senare nivå som reservkraft, med en mätare för koldioxidutsläppen.',
     facts: ['Varje liter diesel ger ungefär 2,7 kg koldioxid när den förbränns.'],
     related: ['biokraft', 'batteri'],
   },
@@ -150,7 +150,7 @@ export const TECH: Tech[] = [
     short: 'Måste alltid ha el. Har egen reservkraft och prioriteras när elen inte räcker.',
     how: 'Sjukhus har livsviktig utrustning, operationssalar, ventilation och kyla. Viktiga delar har avbrottsfri kraft med batterier och en reservgenerator.',
     role: 'När det blir underskott kan nätoperatören koppla bort andra laster för att skydda viktiga funktioner, till exempel sjukhus.',
-    island: 'Sjukhuset behöver upp till 10 MW. I ett senare uppdrag får sjukhuset förtur när elen inte räcker.',
+    island: 'Sjukhuset behöver upp till 10 MW. I en senare nivå får sjukhuset förtur när elen inte räcker.',
     related: ['frekvens', 'diesel'],
   },
   {
@@ -161,7 +161,7 @@ export const TECH: Tech[] = [
     heat: 'Värmepumpen flyttar värme från en kallare till en varmare sida. Därför kan avgiven värme vara flera gånger större än tillförd el. Förhållandet uttrycks med COP.',
     role: 'Kopplar elsystemet till värmesystemet och kan bli en flexibel last när byggnaden eller en ackumulatortank lagrar värme.',
     lab: 'Labbets värmepumpar ger en baslast som är högst på morgonen och kvällen. Driftsidan visar COP.',
-    island: 'Finns inte på ön än. De kan komma i ett senare uppdrag som flexibel förbrukning.',
+    island: 'Finns inte på ön än. De kan komma i en senare nivå som flexibel förbrukning.',
     facts: ['COP 3 betyder att 1 kWh el ger 3 kWh värme.'],
     related: ['bostader', 'lastbank'],
   },
@@ -173,7 +173,7 @@ export const TECH: Tech[] = [
     heat: 'Nästan all tillförd el omvandlas till värme. Kylflödet måste föra bort samma effekt som lastbanken förbrukar.',
     role: 'Används för kontrollerade laststeg, prov av generatorer och demonstrationer av effektbalans i microgridet.',
     lab: 'Lastbanken kopplas in i tydliga steg (20 och 40 kW) så att man kan se hur systemet svarar.',
-    island: 'Finns inte på ön än. Den kan komma i ett senare uppdrag som ett sätt att ta hand om överskott.',
+    island: 'Finns inte på ön än. Den kan komma i en senare nivå som ett sätt att ta hand om överskott.',
     related: ['frekvens', 'diesel'],
   },
 
