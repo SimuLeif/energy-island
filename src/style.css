@@ -112,6 +112,8 @@ button.primary { background: var(--accent); color: #fff; border-color: var(--acc
   background: rgba(255, 253, 248, .94); border-radius: 14px; padding: 14px 20px 12px;
   box-shadow: 0 6px 24px rgba(0, 0, 0, .22); pointer-events: none; font-size: 16px; line-height: 1.45;
 }
+#story { transition: opacity .2s; }
+#story.aside { opacity: 0; }
 #story[hidden] { display: none; }
 #story p { margin: 0 0 6px; }
 #story .todo { font-weight: 700; }

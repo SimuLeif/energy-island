@@ -227,6 +227,8 @@ function updateHud() {
   crosshair.style.display = locked ? '' : 'none';
   const active = grabbing ? stations.get(grabbing.id)! : hovered?.view;
   crosshair.classList.toggle('hot', !!active);
+  // the story steps aside while you use a control
+  document.getElementById('story')!.classList.toggle('aside', locked && !!active);
   if (locked && active) {
     const id = active.id;
     let line: string;
