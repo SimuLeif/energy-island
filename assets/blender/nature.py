@@ -7,6 +7,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from kit import Kit, Matrix, R, T, Vector, noise  # noqa: E402, F401
 
+import bmesh  # noqa: E402  (after kit, which loads Blender)
+
 k = Kit(seed=91)
 rnd = k.rnd
 for n, c, r in [('bark', '#6b5442', .95), ('birch', '#eeeae0', .9), ('needle', '#3d6e47', .95), ('leaf', '#6f9f45', .95),
@@ -27,6 +29,32 @@ def kind(name):
 def green(v=.12):
     a = k.jitter(v)
     return a * k.jitter(.05), a, a * .92
+
+
+def leaves(mat, centre, r, n, size, low=-.35):
+    """Small leaves all over a blob, so it looks leafy and not like plastic."""
+    b = bmesh.new()
+    lay = b.loops.layers.color.new('Tint')
+    for _ in range(n):
+        while True:
+            d = Vector((rnd.gauss(0, 1), rnd.gauss(0, 1), rnd.gauss(0, 1))).normalized()
+            if d.z > low:
+                break
+        c = centre @ (d * r * (.9 + .24 * rnd.random()))
+        side = d.cross(Vector((rnd.gauss(0, 1), rnd.gauss(0, 1), rnd.gauss(0, 1)))).normalized()
+        out = (d.cross(side) + d * (.35 + rnd.random() * .5)).normalized()
+        s = size * (.7 + .6 * rnd.random())
+        f = b.faces.new([b.verts.new(v) for v in (c - out * s * .5, c + side * s * .3, c + out * s * .6, c - side * s * .3)])
+        t = (.72 + .42 * max(0, d.z + .3)) * k.jitter(.2)
+        for l in f.loops:
+            l[lay] = (t * k.jitter(.06), t, t * .82, 1)
+    dst = k.bm(mat)
+    dl = dst.loops.layers.color['Tint']
+    for f in b.faces:
+        nf = dst.faces.new([dst.verts.new(v.co) for v in f.verts])
+        for a, c in zip(nf.loops, f.loops):
+            a[dl] = c[lay]
+    b.free()
 
 
 def pine(name, h, r0, tiers):
@@ -70,7 +98,9 @@ for i in range(17):
     a, q = i * 2.4, ((i + .5) / 17) ** .55
     zz = 3.2 + 1.3 * math.cos(q * 2.6) * (.55 + .45 * rnd.random())
     s = .48 + rnd.random() * .22
-    k.blob('leaf', s, M @ T((math.cos(a) * 1.0 * q, math.sin(a) * 1.0 * q, zz)) @ Matrix.Diagonal((1, 1, .84, 1)), 2, .62, 2.6, green())
+    at = M @ T((math.cos(a) * 1.0 * q, math.sin(a) * 1.0 * q, zz)) @ Matrix.Diagonal((1, 1, .84, 1))
+    k.blob('leaf', s * .9, at, 1, .4, 2.6, tuple(v * .72 for v in green()))
+    leaves('leaf', at, s * 1.02, 105, .15, -.85)
 
 for name, n, spread in (('bush_a', 5, .3), ('bush_b', 6, .42)):
     M = kind(name)
@@ -78,7 +108,9 @@ for name, n, spread in (('bush_a', 5, .3), ('bush_b', 6, .42)):
         a = i * 2.4
         q = 0 if i == 0 else spread * (.7 + .5 * rnd.random())
         s = (.38 if i == 0 else .24) + rnd.random() * .07
-        k.blob('bushleaf', s, M @ T((math.cos(a) * q, math.sin(a) * q, s * .62)) @ Matrix.Diagonal((1, 1, .86, 1)), 2, .6, 2.8, green())
+        at = M @ T((math.cos(a) * q, math.sin(a) * q, s * .62)) @ Matrix.Diagonal((1, 1, .86, 1))
+        k.blob('bushleaf', s * .9, at, 2 if i == 0 else 1, .4, 2.8, tuple(v * .68 for v in green()))
+        leaves('bushleaf', at, s, 210 if i == 0 else 100, .095)
 
 for name, s, d in (('rock_a', .62, (1.35, 1, .62)), ('rock_b', .5, (1.05, 1.3, .8))):
     M = kind(name)

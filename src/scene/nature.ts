@@ -83,7 +83,7 @@ export function buildNature(scene: THREE.Scene): Nature {
         const mat = material.clone();
         if (opt.sway) sway(mat, opt.sway);
         // grass blades are lit like the ground they stand on, from both sides
-        if (opt.thin) mat.side = THREE.DoubleSide;
+        if (opt.thin || material.name.includes('leaf')) mat.side = THREE.DoubleSide;
         const mesh = new THREE.InstancedMesh(geometry, mat, spots.length);
         spots.forEach((p, i) => {
           o.position.set(p.x, p.y, p.z);
