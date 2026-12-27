@@ -16,6 +16,7 @@ import { buildStation, type StationView } from './stations/station';
 import { SIGN_POS, type Interactable } from './stations/base';
 import { buildGridPanel } from './gridpanel/gridpanel';
 import { buildFlows } from './scene/flows';
+import { buildPicture, type EffectLevel } from './scene/render';
 import { Player } from './scene/player';
 import { GamePanel, overlayOpen, showChapter, showComplete, type Quality } from './ui/panel';
 import { fmt, t } from './i18n/sv';
@@ -26,17 +27,19 @@ const DRAG_PX_FULL = 420; // mouse pixels for the full slider range
 
 // ------------------------------------------------------------------ renderer
 const view = document.getElementById('view')!;
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.0;
+renderer.toneMapping = THREE.NeutralToneMapping; // keeps the palette's colours clean
+renderer.toneMappingExposure = 1.12;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false; // redrawn every other frame, see frame()
 view.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(68, 1, 0.05, 3000);
 const world = buildWorld(scene, renderer);
+const picture = buildPicture(renderer, scene, camera);
 
 // ------------------------------------------------------------------ stations & panel
 const stations = new Map<StationId, StationView>();
@@ -81,9 +84,12 @@ let quality: Quality = (() => {
   try { return (localStorage.getItem(QKEY) as Quality) || 'auto'; } catch { return 'auto'; }
 })();
 let pixelRatio = 1;
+let effects: EffectLevel = 2;
 function applyQuality() {
   const dpr = window.devicePixelRatio || 1;
   pixelRatio = quality === 'fast' ? 0.65 : quality === 'sharp' ? Math.min(dpr, 2) : Math.min(dpr, 1.5);
+  effects = quality === 'fast' ? 0 : 2;
+  picture.setEffects(effects);
   renderer.setPixelRatio(pixelRatio);
   renderer.shadowMap.enabled = quality !== 'fast';
   scene.traverse((o) => { if ((o as THREE.Mesh).material) ((o as THREE.Mesh).material as THREE.Material).needsUpdate = true; });
@@ -92,6 +98,7 @@ function applyQuality() {
 function resize() {
   const w = view.clientWidth, h = view.clientHeight;
   renderer.setSize(w, h, false);
+  picture.resize(w, h, pixelRatio);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
@@ -196,7 +203,7 @@ function updateHud() {
 
 // ------------------------------------------------------------------ main loop
 const clock = new THREE.Clock();
-let simAcc = 0, time = 0, frameAvg = 16, autoTimer = 0;
+let simAcc = 0, time = 0, frameAvg = 16, autoTimer = 0, frameNo = 0;
 
 function frame() {
   const dt = Math.min(0.1, clock.getDelta());
@@ -224,15 +231,18 @@ function frame() {
   panel.update(grid, tracker);
   updateHud();
 
-  renderer.render(scene, camera);
+  if (frameNo++ % 2 === 0) renderer.shadowMap.needsUpdate = true;
+  picture.render();
 
-  // Auto quality: lower the resolution if frames are slow.
+  // Auto quality: if frames are slow, first drop the corner shading, then the
+  // resolution. (The shading is not switched back on, to avoid flicker.)
   frameAvg += (dt * 1000 - frameAvg) * 0.05;
   autoTimer += dt;
   if (quality === 'auto' && autoTimer > 2) {
     autoTimer = 0;
     const max = Math.min(window.devicePixelRatio || 1, 1.5);
-    if (frameAvg > 28 && pixelRatio > 0.6) pixelRatio = Math.max(0.6, pixelRatio - 0.15);
+    if (frameAvg > 28 && effects === 2) picture.setEffects((effects = 1));
+    else if (frameAvg > 28 && pixelRatio > 0.6) pixelRatio = Math.max(0.6, pixelRatio - 0.15);
     else if (frameAvg < 18 && pixelRatio < max) pixelRatio = Math.min(max, pixelRatio + 0.1);
     renderer.setPixelRatio(pixelRatio);
     resize();
@@ -248,6 +258,15 @@ requestAnimationFrame(frame);
 (window as unknown as { __game: unknown }).__game = {
   get grid() { return grid; },
   get tracker() { return tracker; },
+  /** What one frame costs to draw. */
+  cost: () => {
+    renderer.info.autoReset = false;
+    renderer.info.reset();
+    picture.render();
+    const { calls, triangles } = renderer.info.render;
+    renderer.info.autoReset = true;
+    return { calls, triangles, effects, pixelRatio };
+  },
   setSetpoint: (id: SliderId, mw: number) => setSetpoint(grid, id, mw),
   setBattery: (on: boolean) => { grid.battery.connected = on; },
   teleport: (x: number, z: number, yaw: number, pitch = -0.12) => { player.place(x, z, yaw); player.pitch = pitch; },

@@ -34,7 +34,7 @@ export function buildGridPanel(groundY: number): GridPanel {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
-  const faceMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.7, emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: 0.12 });
+  const faceMat = new THREE.MeshStandardMaterial({ map: tex, color: '#8c8c8c', roughness: 0.9, envMapIntensity: 0.5, emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: 0.32 }) // mostly self-lit, so sunlight does not wash it out;
 
   // distance from centre to the middle of each face
   const apothem = FACE_W / (2 * Math.tan(Math.PI / SIDES)) + 0.04;

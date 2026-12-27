@@ -11,6 +11,8 @@ import { H2_CAPACITY_MWH } from '../sim/stations';
 import { MAT, windowMaterial } from '../scene/materials';
 import { fbm } from '../scene/noise';
 import { MODEL_AREA, rounded } from './base';
+import { loadModel } from './glb';
+import housingUrl from '../models/housing.glb?url';
 
 export interface StationModel {
   group: THREE.Group;
@@ -33,37 +35,8 @@ function grassPatch(w = 1.72, d = 0.86, z = -0.2) {
   return m;
 }
 
-function gableHouse(w: number, d: number, h: number, wall: THREE.Material, roof: THREE.Material, win: THREE.Material) {
-  const g = new THREE.Group();
-  const body = mesh(new RoundedBoxGeometry(w, h, d, 2, 0.008), wall, 0, h / 2, 0);
-  g.add(body);
-  const rh = w * 0.45;
-  const s = new THREE.Shape();
-  s.moveTo(-w / 2 - 0.02, 0);
-  s.lineTo(0, rh);
-  s.lineTo(w / 2 + 0.02, 0);
-  s.closePath();
-  const roofGeo = new THREE.ExtrudeGeometry(s, { depth: d + 0.04, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.006, bevelSegments: 2 });
-  roofGeo.translate(0, 0, -(d + 0.04) / 2);
-  g.add(mesh(roofGeo, roof, 0, h, 0));
-  // white corner trims
-  for (const sx of [-1, 1]) g.add(mesh(new THREE.BoxGeometry(0.012, h, 0.012), MAT.white, sx * (w / 2 + 0.002), h / 2, d / 2 + 0.002));
-  // windows on the front (+z) and the sides
-  const ww = 0.05, wh = 0.065;
-  const cols = Math.max(2, Math.round(w / 0.1));
-  for (let i = 0; i < cols; i++) {
-    const x = -w / 2 + (w / cols) * (i + 0.5);
-    for (const fy of h > 0.22 ? [0.32, 0.7] : [0.5]) {
-      g.add(mesh(new THREE.BoxGeometry(ww, wh, 0.01), win, x, h * fy, d / 2 + 0.004));
-      g.add(mesh(new THREE.BoxGeometry(ww + 0.016, wh + 0.016, 0.006), MAT.white, x, h * fy, d / 2 + 0.001));
-    }
-  }
-  for (const sx of [-1, 1]) g.add(mesh(new THREE.BoxGeometry(0.01, wh, ww), win, sx * (w / 2 + 0.004), h * 0.5, 0));
-  return g;
-}
-
 /** Windows glow with the share of demand that is delivered; flicker if short. */
-function windowGlow(win: THREE.MeshStandardMaterial, s: GridState, id: 'housing' | 'factory' | 'hospital', time: number) {
+function windowGlow(win: THREE.MeshStandardMaterial, s: GridState, id: 'factory' | 'hospital', time: number) {
   const demand = s.demand[id];
   const lit = demand > 0.05 ? s.delivered[id] / demand : 0;
   let k = demand > 0.05 ? 0.25 + 0.75 * Math.min(1, demand / 15) : 0; // more demand -> brighter
@@ -368,30 +341,38 @@ function bio(): StationModel {
 }
 
 // ------------------------------------------------------------------ housing
+// A small village made in Blender (assets/blender/housing.py). Its windows are
+// split into groups: the more power is delivered, the more windows light up.
+// Windows that should be lit but get no power flicker weakly.
+const WINDOW_STEPS_MW = [0.5, 4, 8, 14, 22, 32];
+
 function housing(): StationModel {
   const g = new THREE.Group();
-  g.add(grassPatch());
-  const win = windowMaterial();
-  const houses: [number, number, THREE.Material, number][] = [
-    [-0.56, -0.28, MAT.yellowHouse, 0.36],
-    [0.0, -0.3, MAT.blueHouse, 0.42],
-    [0.56, -0.27, MAT.faluRed, 0.36],
-  ];
-  for (const [x, z, mat, h] of houses) {
-    const house = gableHouse(0.46, 0.36, h, mat, MAT.roofRed, win);
-    house.position.set(x, Y + 0.04, z);
-    g.add(house);
-    g.add(mesh(new THREE.BoxGeometry(0.05, 0.14, 0.05), MAT.roofRed, x + 0.1, Y + 0.04 + h + 0.14, z - 0.06)); // chimney
-  }
-  // fence along the front
-  for (let i = 0; i < 18; i++) g.add(mesh(new THREE.BoxGeometry(0.012, 0.07, 0.012), MAT.wood, -0.8 + i * 0.094, Y + 0.075, 0.12));
-  g.add(mesh(new THREE.BoxGeometry(1.62, 0.012, 0.01), MAT.wood, 0, Y + 0.09, 0.12));
-  // small trees
-  for (const [x, z] of [[-0.82, 0.02], [0.84, 0.02]]) {
-    g.add(mesh(new THREE.CylinderGeometry(0.01, 0.012, 0.12, 6), MAT.trunk, x, Y + 0.1, z));
-    g.add(mesh(new THREE.IcosahedronGeometry(0.07, 2), MAT.leaf, x, Y + 0.2, z));
-  }
-  return { group: g, update: (s, _dt, time) => windowGlow(win, s, 'housing', time) };
+  let mats: Record<string, THREE.MeshStandardMaterial> | null = null;
+  loadModel(housingUrl).then((m) => {
+    for (const [name, mat] of Object.entries(m.materials)) {
+      if (name.startsWith('window_') || name === 'lamp') mat.emissive.set('#ffb552');
+      if (name.startsWith('window_')) mat.envMapIntensity = 1.6;
+      if (name.startsWith('flag_')) mat.side = THREE.DoubleSide;
+      mat.emissiveIntensity = 0;
+    }
+    g.add(m.root);
+    mats = m.materials;
+  }).catch((e) => console.error('Could not load the housing model', e));
+
+  return {
+    group: g,
+    update: (s, _dt, time) => {
+      if (!mats) return;
+      const flicker = Math.sin(time * 23) * Math.sin(time * 7.3) > 0.2 ? 0.5 : 0.08;
+      WINDOW_STEPS_MW.forEach((mw, i) => {
+        const on = s.delivered.housing >= mw ? 2.6 : s.demand.housing >= mw ? flicker : 0;
+        const mat = mats![`window_${i}`];
+        mat.emissiveIntensity += (on - mat.emissiveIntensity) * 0.25;
+      });
+      mats.lamp.emissiveIntensity = s.delivered.housing >= 0.5 ? 2 : 0;
+    },
+  };
 }
 
 // ------------------------------------------------------------------ factory
