@@ -132,8 +132,8 @@ export function buildGridPanel(groundY: number): GridPanel {
     g.fillStyle = '#f7f4ec';
     g.fillRect(0, 0, W, H);
     drawGauge(g, { cx: W / 2, cy: 318, r: 278, value: hz, min: 47.6, max: 52.4, nominal: 50, unit: '', okBand: NEEDLE_OK_HZ, simple: true, k: 2 });
-    text(t.lamps.little, 122, 560, 58);
-    text(t.lamps.much, W - 132, 560, 58);
+    text(t.lamps.little, 130, 560, 58, INK, 220);
+    text(t.lamps.much, W - 130, 560, 58, INK, 220);
     g.fillStyle = ok ? '#1f9d4d' : low ? '#ffcf2e' : '#f08a24';
     g.beginPath(); g.roundRect(40, 640, W - 80, 156, 24); g.fill();
     text(ok ? t.lamps.balanced : low ? t.lamps.tooLittle : t.lamps.tooMuch, W / 2, 722, 118, ok ? '#ffffff' : INK, W - 150);
