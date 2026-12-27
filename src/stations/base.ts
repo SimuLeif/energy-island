@@ -47,19 +47,21 @@ export class CanvasDisplay {
   ctx: CanvasRenderingContext2D;
   texture: THREE.CanvasTexture;
   private last = '';
-  constructor(w: number, h: number) {
-    this.canvas.width = w;
-    this.canvas.height = h;
+  /** w and h are the layout size; it is drawn at double resolution to stay crisp. */
+  constructor(private w: number, private h: number) {
+    this.canvas.width = w * 2;
+    this.canvas.height = h * 2;
     this.ctx = this.canvas.getContext('2d')!;
+    this.ctx.scale(2, 2);
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
-    this.texture.anisotropy = 4;
+    this.texture.anisotropy = 8;
   }
   /** Redraw only when the key changes. */
   draw(key: string, fn: (g: CanvasRenderingContext2D, w: number, h: number) => void) {
     if (key === this.last) return;
     this.last = key;
-    fn(this.ctx, this.canvas.width, this.canvas.height);
+    fn(this.ctx, this.w, this.h);
     this.texture.needsUpdate = true;
   }
 }
@@ -224,9 +226,9 @@ export function drawReadout(
   g.strokeRect(4, 4, W - 8, H - 8);
   g.textBaseline = 'alphabetic';
   g.textAlign = 'right';
-  g.font = '700 96px "Courier New", ui-monospace, monospace';
+  g.font = '800 100px "Segoe UI", Roboto, Arial, sans-serif';
   g.shadowColor = mainColor;
-  g.shadowBlur = 16;
+  g.shadowBlur = 5;
   g.fillStyle = mainColor;
   g.fillText(main, W - 120, sub ? 112 : 132);
   g.font = '700 46px system-ui, sans-serif';

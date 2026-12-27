@@ -43,7 +43,7 @@ export function drawGauge(g: CanvasRenderingContext2D, o: GaugeOptions): void {
   g.fillStyle = '#2b2f33';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.font = `600 ${Math.round(r * 0.16)}px system-ui, sans-serif`;
+  g.font = `700 ${Math.round(r * 0.19)}px "Segoe UI", Roboto, Arial, sans-serif`;
   const steps = o.steps ?? 6;
   for (let i = 0; i <= steps * 2; i++) {
     const x = min + ((max - min) * i) / (steps * 2);
@@ -55,7 +55,7 @@ export function drawGauge(g: CanvasRenderingContext2D, o: GaugeOptions): void {
     g.moveTo(cx + Math.cos(a) * (r - len), cy + Math.sin(a) * (r - len));
     g.lineTo(cx + Math.cos(a) * (r - 3 * k), cy + Math.sin(a) * (r - 3 * k));
     g.stroke();
-    if (major && o.labels !== false) g.fillText(x.toFixed(o.decimals ?? 0).replace('.', ','), cx + Math.cos(a) * r * 0.62, cy + Math.sin(a) * r * 0.62);
+    if (major && o.labels !== false) g.fillText(x.toFixed(o.decimals ?? 0).replace('.', ','), cx + Math.cos(a) * r * 0.61, cy + Math.sin(a) * r * 0.61);
   }
   g.font = `700 ${Math.round(r * 0.2)}px system-ui, sans-serif`;
   g.fillText(o.unit, cx, cy + r * 0.45);

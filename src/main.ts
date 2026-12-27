@@ -16,7 +16,8 @@ import { buildStation, type StationView } from './stations/station';
 import { SIGN_POS, type Interactable } from './stations/base';
 import { buildGridPanel } from './gridpanel/gridpanel';
 import { buildFlows } from './scene/flows';
-import { buildPicture, type EffectLevel } from './scene/render';
+import { buildPicture } from './scene/render';
+import { AutoQuality, type DrawLevel } from './scene/autoquality';
 import { Player } from './scene/player';
 import { GamePanel, overlayOpen, showChapter, showComplete, type Quality } from './ui/panel';
 import { fmt, t } from './i18n/sv';
@@ -83,25 +84,41 @@ const QKEY = 'energy-island.quality';
 let quality: Quality = (() => {
   try { return (localStorage.getItem(QKEY) as Quality) || 'auto'; } catch { return 'auto'; }
 })();
-let pixelRatio = 1;
-let effects: EffectLevel = 2;
+let auto = new AutoQuality();
+const drawLevel = (): DrawLevel =>
+  quality === 'fast' ? { share: 0.75, effects: 0 } : quality === 'sharp' ? { share: 1, effects: 2 } : auto.level;
+
 function applyQuality() {
-  const dpr = window.devicePixelRatio || 1;
-  pixelRatio = quality === 'fast' ? 0.65 : quality === 'sharp' ? Math.min(dpr, 2) : Math.min(dpr, 1.5);
-  effects = quality === 'fast' ? 0 : 2;
-  picture.setEffects(effects);
-  renderer.setPixelRatio(pixelRatio);
+  picture.setEffects(drawLevel().effects);
   renderer.shadowMap.enabled = quality !== 'fast';
   scene.traverse((o) => { if ((o as THREE.Mesh).material) ((o as THREE.Mesh).material as THREE.Material).needsUpdate = true; });
   resize();
 }
+
+// The view's size in the screen's own pixels. Browsers can report it exactly;
+// matching it one to one avoids a slight blur on screens zoomed to e.g. 125 %.
+let exact: { w: number; h: number } | null = null;
 function resize() {
-  const w = view.clientWidth, h = view.clientHeight;
-  renderer.setSize(w, h, false);
-  picture.resize(w, h, pixelRatio);
+  const dpr = window.devicePixelRatio || 1;
+  const w = exact?.w ?? Math.round(view.clientWidth * dpr), h = exact?.h ?? Math.round(view.clientHeight * dpr);
+  // above 2 pixels per point nobody sees the difference, but it costs a lot
+  const share = drawLevel().share * Math.min(1, 2 / dpr);
+  const bw = Math.max(1, Math.round(w * share)), bh = Math.max(1, Math.round(h * share));
+  renderer.setPixelRatio(1);
+  renderer.setSize(bw, bh, false);
+  picture.resize(bw, bh);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
+try {
+  new ResizeObserver(([e]) => {
+    const box = e.devicePixelContentBoxSize?.[0];
+    // trust it only if it agrees with the ordinary measure (some setups report points, not pixels)
+    const near = box && Math.abs(box.inlineSize - view.clientWidth * (window.devicePixelRatio || 1)) < 2;
+    exact = near ? { w: box.inlineSize, h: box.blockSize } : null;
+    resize();
+  }).observe(renderer.domElement, { box: 'device-pixel-content-box' });
+} catch { /* older browsers: resize() uses the rounded size */ }
 addEventListener('resize', resize);
 
 const panel = new GamePanel(mission, {
@@ -110,6 +127,7 @@ const panel = new GamePanel(mission, {
   onQuality: () => {
     quality = quality === 'auto' ? 'fast' : quality === 'fast' ? 'sharp' : 'auto';
     try { localStorage.setItem(QKEY, quality); } catch { /* ignore */ }
+    auto = new AutoQuality(); // choosing Auto again gives it a fresh try
     applyQuality();
     return quality;
   },
@@ -203,7 +221,7 @@ function updateHud() {
 
 // ------------------------------------------------------------------ main loop
 const clock = new THREE.Clock();
-let simAcc = 0, time = 0, frameAvg = 16, autoTimer = 0, frameNo = 0;
+let simAcc = 0, time = 0, frameNo = 0;
 
 function frame() {
   const dt = Math.min(0.1, clock.getDelta());
@@ -234,19 +252,11 @@ function frame() {
   if (frameNo++ % 2 === 0) renderer.shadowMap.needsUpdate = true;
   picture.render();
 
-  // Auto quality: if frames are slow, first drop the corner shading, then the
-  // resolution. (The shading is not switched back on, to avoid flicker.)
-  frameAvg += (dt * 1000 - frameAvg) * 0.05;
-  autoTimer += dt;
-  if (quality === 'auto' && autoTimer > 2) {
-    autoTimer = 0;
-    const max = Math.min(window.devicePixelRatio || 1, 1.5);
-    if (frameAvg > 28 && effects === 2) picture.setEffects((effects = 1));
-    else if (frameAvg > 28 && pixelRatio > 0.6) pixelRatio = Math.max(0.6, pixelRatio - 0.15);
-    else if (frameAvg < 18 && pixelRatio < max) pixelRatio = Math.min(max, pixelRatio + 0.1);
-    renderer.setPixelRatio(pixelRatio);
+  if (quality === 'auto' && !document.hidden && auto.update(dt)) {
+    picture.setEffects(drawLevel().effects);
     resize();
   }
+  panel.showSharpness(drawLevel().share);
   requestAnimationFrame(frame);
 }
 
@@ -265,7 +275,7 @@ requestAnimationFrame(frame);
     picture.render();
     const { calls, triangles } = renderer.info.render;
     renderer.info.autoReset = true;
-    return { calls, triangles, effects, pixelRatio };
+    return { calls, triangles, ...drawLevel() };
   },
   setSetpoint: (id: SliderId, mw: number) => setSetpoint(grid, id, mw),
   setBattery: (on: boolean) => { grid.battery.connected = on; },

@@ -66,13 +66,22 @@ function addGroundDetail(mat: THREE.MeshStandardMaterial): void {
         float near = 1.0 - smoothstep(6.0, 24.0, length(vViewPosition)); // fades out before it can shimmer
         float big = gNoise(gp * 0.7) * 0.6 + gNoise(gp * 2.3) * 0.4;
         float mid = gNoise(gp * 7.0), fine = gNoise(gp * 34.0), grit = gNoise(gp * 85.0);
+        // crisp detail at your feet: thin blades in two directions, and small stones.
+        // Each pattern fades out before it gets finer than a pixel.
+        float px = max(length(dFdx(gp)), length(dFdy(gp)));
+        float crisp = 1.0 - smoothstep(0.0025, 0.009, px);
+        vec2 bend = vec2(gNoise(gp * 5.0), gNoise(gp * 5.0 + 9.0)) * 0.12;
+        float blades = max(gNoise((gp + bend) * vec2(260.0, 48.0)), gNoise((gp.yx + bend + 3.7) * vec2(230.0, 52.0)));
+        blades = smoothstep(0.42, 0.92, blades);
+        float stones = smoothstep(0.50, 0.66, gNoise(gp * 150.0)) - smoothstep(0.55, 0.75, gNoise(gp * 150.0 + 0.45));
         // how much path there is here: paths are redder than grass
         float path = clamp((vColor.r - vColor.g) * 5.5 + 0.55, 0.0, 1.0);
         float edge = smoothstep(0.38, 0.62, path + (mid - 0.5) * 0.5 + (fine - 0.5) * 0.35 * near);
         vec3 grass = mix(vec3(0.150, 0.270, 0.062), vec3(0.330, 0.430, 0.115), big);
-        grass *= 0.86 + 0.28 * mid + (fine - 0.5) * 0.55 * near;
+        grass *= 0.86 + 0.28 * mid + (fine - 0.5) * 0.4 * near;
+        grass *= 1.0 + (blades - 0.42) * 0.95 * crisp;
         vec3 gravel = mix(vec3(0.47, 0.36, 0.23), vec3(0.62, 0.50, 0.34), big);
-        gravel *= 0.92 + 0.14 * mid + ((fine - 0.5) * 0.22 + (grit - 0.5) * 0.42) * near;
+        gravel *= 0.92 + 0.14 * mid + ((fine - 0.5) * 0.22 + (grit - 0.5) * 0.42) * near + stones * 0.3 * crisp;
         vec3 land = mix(grass, gravel, edge);
         diffuseColor.rgb = mix(vColor.rgb, land, smoothstep(-0.75, -0.35, vGround.y)); // sand and seabed keep their colour`);
   };

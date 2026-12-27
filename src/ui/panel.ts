@@ -62,7 +62,18 @@ export class GamePanel {
     $<HTMLButtonElement>('[data-b=chapter]', this.el).onclick = (e) => { (e.target as HTMLElement).blur(); cb.onChapter(); };
     $<HTMLButtonElement>('[data-b=restart]', this.el).onclick = (e) => { (e.target as HTMLElement).blur(); cb.onRestart(); };
     const qb = $<HTMLButtonElement>('[data-b=quality]', this.el);
-    qb.onclick = () => { qb.blur(); qb.textContent = `${t.panel.quality}: ${t.panel.qualityNames[cb.onQuality()]}`; };
+    qb.onclick = () => { qb.blur(); this.quality = cb.onQuality(); this.shown = -1; };
+    this.quality = quality;
+  }
+
+  private quality: Quality = 'auto';
+  private shown = -1;
+  /** Graphics button text; shows the resolution when it is below 100 %. */
+  showSharpness(share: number): void {
+    if (share === this.shown) return;
+    this.shown = share;
+    $<HTMLElement>('[data-b=quality]', this.el).textContent =
+      `${t.panel.quality}: ${t.panel.qualityNames[this.quality]}${share < 1 ? ` (${Math.round(share * 100)} %)` : ''}`;
   }
 
   update(s: GridState, tracker: MissionTracker): void {

@@ -15,7 +15,8 @@ export type EffectLevel = 0 | 1 | 2;
 
 export interface Picture {
   render: () => void;
-  resize: (w: number, h: number, pixelRatio: number) => void;
+  /** Size in real pixels. */
+  resize: (w: number, h: number) => void;
   setEffects: (level: EffectLevel) => void;
 }
 
@@ -36,13 +37,28 @@ export function buildPicture(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
 
   return {
     render: () => composer.render(),
-    resize: (w, h, pixelRatio) => {
-      composer.setPixelRatio(pixelRatio);
+    resize: (w, h) => {
+      composer.setPixelRatio(1);
       composer.setSize(w, h);
+      // The shading is soft anyway, so half the size looks the same and costs
+      // a quarter. The picture itself stays at full sharpness.
+      ao.setSize(Math.ceil(w / 2), Math.ceil(h / 2));
     },
     setEffects: (level) => {
       ao.enabled = level >= 2;
       bloom.enabled = level >= 1;
     },
+  };
+}
+
+/** Make a picture with text (sign, display) look crisp at a distance and at an angle. */
+export function crispTexture(mat: THREE.Material): void {
+  mat.onBeforeCompile = (sh) => {
+    // The graphics card normally picks a softer, smaller copy of the picture
+    // far away; this makes it choose a sharper one.
+    for (const [chunk, name] of [['map_fragment', 'map'], ['emissivemap_fragment', 'emissiveMap']] as const) {
+      sh.fragmentShader = sh.fragmentShader.replace(`#include <${chunk}>`,
+        THREE.ShaderChunk[chunk].replace(/texture2D\( (\w+), (\w+) \)/, (m, tex, uv) => (tex === name ? `texture2D( ${tex}, ${uv}, -0.7 )` : m)));
+    }
   };
 }
