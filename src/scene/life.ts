@@ -3,14 +3,14 @@
 
 import * as THREE from 'three';
 import { loadModel } from '../stations/glb';
-import { daylight } from './smoke';
+import { daylight } from './shared';
 import { heightAt, SEA_LEVEL } from './world';
 import lifeUrl from '../models/life.glb?url';
 
 export function buildLife(scene: THREE.Scene): (time: number, dt: number) => void {
   let update: ((time: number, dt: number) => void) | null = null;
 
-  loadModel(lifeUrl).then((m) => {
+  loadModel(lifeUrl, ['harbour', 'lighthouse', 'sailboat', 'ferry', 'gull', 'wing_l', 'wing_r']).then((m) => {
     const take = (name: string) => {
       const n = m.node(name);
       n.removeFromParent();

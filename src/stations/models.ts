@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import type { GridState } from '../sim/grid';
 import { H2_CAPACITY_MWH, STATIONS, type ConsumerId } from '../sim/stations';
 import { Smoke } from '../scene/smoke';
+import { catchGlow, glow, GLOW } from '../scene/shared';
 import { loadModel, type Loaded } from './glb';
 import batteryUrl from '../models/battery.glb?url';
 import bioUrl from '../models/bio.glb?url';
@@ -24,10 +25,10 @@ export interface StationModel {
 type Mats = Loaded['materials'];
 
 /** A station that starts reacting as soon as its model has been loaded. */
-function station(url: string, wire: (m: Loaded, group: THREE.Group) => Update): StationModel {
+function station(url: string, parts: string[], wire: (m: Loaded, group: THREE.Group) => Update): StationModel {
   const group = new THREE.Group();
   let update: Update | null = null;
-  loadModel(url).then((m) => {
+  loadModel(url, parts).then((m) => {
     group.add(m.root);
     update = wire(m, group);
   }).catch((e) => console.error('Could not load model', url, e));
@@ -35,6 +36,15 @@ function station(url: string, wire: (m: Loaded, group: THREE.Group) => Update): 
 }
 
 const WARM = '#ffb552';
+/** Warm light around a station; returns a function that sets its strength. */
+function shine(m: Loaded, g: THREE.Group, which: number, at: THREE.Vector3, reach: number, color: string): (power: number) => void {
+  g.updateWorldMatrix(true, false);
+  const p = g.localToWorld(at);
+  glow.place.value[which].set(p.x, p.y, p.z, reach);
+  m.merged.forEach((mat) => catchGlow(mat, which));
+  const c = new THREE.Color(color);
+  return (power) => { glow.light.value[which].copy(c).multiplyScalar(power); };
+}
 /** Prepare a material that can shine; returns a function that sets how much. */
 function light(mats: Mats, name: string, color = WARM): (power: number, speed?: number) => void {
   const mat = mats[name];
@@ -68,7 +78,7 @@ class Spinner {
   }
 }
 
-const wind = () => station(windUrl, (m) => {
+const wind = () => station(windUrl, ['rotor_0', 'rotor_1', 'rotor_2'], (m) => {
   const rotors = [0, 1, 2].map((i) => new Spinner(m.node(`rotor_${i}`), 'z', -1));
   const beacon = light(m.materials, 'beacon', '#ff2a1a');
   return (s, dt, time) => {
@@ -78,64 +88,62 @@ const wind = () => station(windUrl, (m) => {
   };
 });
 
-const solar = () => station(solarUrl, (m) => {
+const solar = () => station(solarUrl, [], (m) => {
   const led = light(m.materials, 'led', '#4dff7a');
   m.materials.cell.envMapIntensity = 2.2;
   return (s) => led(s.output.solar > 0.05 ? 3 : 0);
 });
 
-const bio = () => station(bioUrl, (m, g) => {
+const bio = () => station(bioUrl, [], (m, g) => {
   const fire = light(m.materials, 'fire', '#ff6a18');
   const office = light(m.materials, 'window_1'), lamp = light(m.materials, 'lamp');
-  const glow = new THREE.PointLight('#ff7a2a', 0, 4, 1.6);
-  glow.position.set(-0.03, 0.2, 0.12);
-  g.add(glow);
+  const warmth = shine(m, g, GLOW.fire, new THREE.Vector3(-0.03, 0.2, 0.12), 2.6, '#ff7a2a');
   const smoke = new Smoke(g, new THREE.Vector3(0.29, 0.94, -0.32), { color: '#f1efec', size: 0.3, life: 5, rise: 0.13, count: 22, opacity: 0.75, wind: 0.42 } /* blown aside, so it never hides the tower's needle */);
   // wood chips riding up the conveyor
   const from = new THREE.Vector3(-0.355, 0.096, -0.162), to = new THREE.Vector3(-0.06, 0.434, -0.241);
-  const chips = Array.from({ length: 26 }, (_, i) => {
-    const c = new THREE.Mesh(new THREE.BoxGeometry(0.017, 0.007, 0.012), m.materials.chips);
-    c.rotation.set(i * 1.3, i * 2.1, i * 0.7);
-    c.userData.side = ((i * 7) % 5 - 2) * 0.006;
-    c.castShadow = true;
-    g.add(c);
-    return c;
-  });
+  const N = 26, one = new THREE.Object3D();
+  const chips = new THREE.InstancedMesh(new THREE.BoxGeometry(0.017, 0.007, 0.012), new THREE.MeshStandardMaterial({ color: '#c99a62', roughness: 0.9 }), N);
+  chips.frustumCulled = false;
+  g.add(chips);
   let ride = 0;
   return (s, dt, time) => {
     const f = s.output.bio / STATIONS.bio.maxMW;
     const flicker = 0.82 + 0.18 * Math.sin(time * 11) * Math.sin(time * 6.1 + 1);
     fire(f > 0.01 ? (0.9 + 3.2 * f) * flicker : 0, 0.3);
-    glow.intensity = f > 0.01 ? (0.25 + 0.9 * f) * flicker : 0;
+    warmth(f > 0.01 ? (0.3 + 1.1 * f) * flicker : 0);
     office(f > 0.01 ? 2.2 : 0);
     lamp(f > 0.01 ? 1.6 : 0);
     smoke.update(dt, f);
     ride += dt * f * 0.55;
-    chips.forEach((c, i) => {
-      const p = (ride + i / chips.length) % 1;
-      c.position.lerpVectors(from, to, p);
-      c.position.z += c.userData.side;
-      c.visible = f > 0.01;
-    });
+    chips.visible = f > 0.01;
+    if (!chips.visible) return;
+    for (let i = 0; i < N; i++) {
+      one.position.lerpVectors(from, to, (ride + i / N) % 1);
+      one.position.z += ((i * 7) % 5 - 2) * 0.006;
+      one.rotation.set(i * 1.3, i * 2.1, i * 0.7);
+      one.updateMatrix();
+      chips.setMatrixAt(i, one.matrix);
+    }
+    chips.instanceMatrix.needsUpdate = true;
   };
 });
 
-const housing = () => station(housingUrl, (m, g) => {
+const housing = () => station(housingUrl, [], (m, g) => {
   for (const [name, mat] of Object.entries(m.materials)) if (name.startsWith('flag_')) mat.side = THREE.DoubleSide;
   const glass = windows(m.materials, 'housing', [0.5, 4, 8, 14, 22, 32]);
   const lamp = light(m.materials, 'lamp');
   // Warm light that spills out over the garden; you see it in the evening.
-  const spill = new THREE.PointLight(WARM, 0, 8, 1.4);
-  spill.position.set(0, 0.55, 0.35);
-  g.add(spill);
+  const spill = shine(m, g, GLOW.village, new THREE.Vector3(0, 0.55, 0.35), 6, WARM);
+  let warm = 0;
   return (s, dt, time) => {
     glass(s, dt, time);
     lamp(s.delivered.housing >= 0.5 ? 2 : 0);
-    spill.intensity += (Math.min(1, s.delivered.housing / 12) * 5 - spill.intensity) * 0.1;
+    warm += (Math.min(1, s.delivered.housing / 12) * 0.9 - warm) * 0.1;
+    spill(warm);
   };
 });
 
-const factory = () => station(factoryUrl, (m, g) => {
+const factory = () => station(factoryUrl, ['gear_0', 'gear_1', 'gear_2', 'fan_0', 'fan_1'], (m, g) => {
   const glass = windows(m.materials, 'factory', [0.5, 6, 14, 26]);
   const glow = light(m.materials, 'glow', '#ff8a3a'), lamp = light(m.materials, 'lamp');
   // neighbouring gears turn opposite ways, small ones faster
@@ -153,7 +161,7 @@ const factory = () => station(factoryUrl, (m, g) => {
   };
 });
 
-const hospital = () => station(hospitalUrl, (m) => {
+const hospital = () => station(hospitalUrl, [], (m) => {
   const glass = windows(m.materials, 'hospital', [0.3, 2, 4, 7]);
   const cross = light(m.materials, 'cross', '#ff2a1e'), siren = light(m.materials, 'siren', '#3f7bff'), lamp = light(m.materials, 'lamp');
   return (s, dt, time) => {
@@ -166,7 +174,7 @@ const hospital = () => station(hospitalUrl, (m) => {
   };
 });
 
-const battery = () => station(batteryUrl, (m) => {
+const battery = () => station(batteryUrl, ['fan_0', 'fan_1', 'fan_2', 'fan_3'], (m) => {
   const levels = [0, 1, 2, 3, 4].map((i) => light(m.materials, `soc_${i}`, '#3dff6a'));
   const fans = [0, 1, 2, 3].map((i) => new Spinner(m.node(`fan_${i}`), 'y', i % 2 ? -1 : 1));
   return (s, dt, time) => {
@@ -201,7 +209,7 @@ function label(text: string, w: number, h: number, bg: string, fg: string): THRE
 // Read left to right: water -> electrolyser (uses electricity) -> hydrogen
 // tank -> fuel cell (makes electricity, lets out water vapour). Small balls
 // in the yellow pipes show which way the hydrogen moves.
-const hydrogen = () => station(hydrogenUrl, (m, g) => {
+const hydrogen = () => station(hydrogenUrl, ['fan_0'], (m, g) => {
   const at = (o: THREE.Object3D, x: number, y: number, z: number) => { o.position.set(x, y, z); g.add(o); return o; };
   at(label('ELEKTROLYS', 0.26, 0.034, '#f0f1ef', '#39434d'), -0.46, 0.243, -0.1685);
   at(label('BRÄNSLECELL', 0.26, 0.034, '#f0f1ef', '#39434d'), 0.6, 0.226, -0.1685);

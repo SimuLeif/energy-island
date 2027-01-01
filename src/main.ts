@@ -18,7 +18,8 @@ import { SIGN_POS, type Interactable } from './stations/base';
 import { buildGridPanel } from './gridpanel/gridpanel';
 import { buildFlows } from './scene/flows';
 import { buildPicture } from './scene/render';
-import { AutoQuality, type DrawLevel } from './scene/autoquality';
+import { AutoQuality, LEVELS as DRAW_LEVELS, type DrawLevel } from './scene/autoquality';
+import { shadows } from './scene/shared';
 import { Player } from './scene/player';
 import { GamePanel, overlayOpen, showDone, showGuess, showIntro, type Quality } from './ui/panel';
 import { fmt, t } from './i18n/sv';
@@ -35,7 +36,7 @@ renderer.toneMapping = THREE.NeutralToneMapping; // keeps the palette's colours 
 renderer.toneMappingExposure = 1.12;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-renderer.shadowMap.autoUpdate = false; // redrawn every other frame, see frame()
+renderer.shadowMap.autoUpdate = false; // redrawn only when something changed, see frame()
 view.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -111,12 +112,13 @@ let quality: Quality = (() => {
 })();
 let auto = new AutoQuality();
 const drawLevel = (): DrawLevel =>
-  quality === 'fast' ? { share: 0.75, effects: 0 } : quality === 'sharp' ? { share: 1, effects: 2 } : auto.level;
+  quality === 'fast' ? DRAW_LEVELS[DRAW_LEVELS.length - 1] : quality === 'sharp' ? DRAW_LEVELS[0] : auto.level;
 
 function applyQuality() {
   picture.setEffects(drawLevel().effects);
-  world.setDensity(quality === 'fast' ? 0.35 : 1);
+  world.setDensity(drawLevel().grass);
   renderer.shadowMap.enabled = quality !== 'fast';
+  shadows.dirty = true;
   scene.traverse((o) => { if ((o as THREE.Mesh).material) ((o as THREE.Mesh).material as THREE.Material).needsUpdate = true; });
   resize();
 }
@@ -223,6 +225,7 @@ document.addEventListener('pointerlockchange', () => {
   if (!player.locked) { grabbing = null; player.lookEnabled = true; }
 });
 
+let tipText = '', helpText = '';
 function updateHud() {
   const locked = player.locked;
   crosshair.style.display = locked ? '' : 'none';
@@ -247,7 +250,7 @@ function updateHud() {
         ? `<b>${t.stations[id]}</b> · ${grid.setpoint[id] > 0 ? '+' : ''}${fmt(grid.setpoint[id])} MW (${fmt(min, 0)} … +${STATIONS[id].maxMW}) · ${t.hydrogen.tank} ${fmt(grid.hydrogen.tankMWh, 0)} / ${H2_CAPACITY_MWH} MWh`
         : `<b>${t.stations[id]}</b> · ${fmt(grid.setpoint[id])} / ${STATIONS[id].maxMW} MW`;
     }
-    tip.innerHTML = line;
+    if (line !== tipText) tip.innerHTML = tipText = line;
     tip.style.display = 'block';
   } else tip.style.display = 'none';
 
@@ -255,7 +258,7 @@ function updateHud() {
   if (grabbing) h = t.help.grabbing;
   else if (hovered) h = hovered.info.index !== undefined ? t.help.hoverTurbine : hovered.info.role === 'switch' ? t.help.hoverBattery : level.look === 'lamps' ? t.help.hoverLamps : t.help.hoverSlider;
   if (message && performance.now() < message.until) h = message.text;
-  help.textContent = h;
+  if (h !== helpText) help.textContent = helpText = h;
 }
 
 // ------------------------------------------------------------------ pointer to the station in question
@@ -279,7 +282,9 @@ function updateMarker() {
 
 // ------------------------------------------------------------------ main loop
 const clock = new THREE.Clock();
-let simAcc = 0, time = 0, frameNo = 0;
+let simAcc = 0, time = 0;
+// once every model is here, get everything ready so nothing stutters later
+THREE.DefaultLoadingManager.onLoad = () => setTimeout(picture.warmUp, 50);
 
 function frame() {
   const dt = Math.min(0.1, clock.getDelta());
@@ -321,11 +326,16 @@ function frame() {
   updateMarker();
   updateHud();
 
-  if (frameNo++ % 2 === 0) renderer.shadowMap.needsUpdate = true;
+  // nothing that casts a shadow moves, so they only change with the sun
+  if (shadows.dirty) {
+    shadows.dirty = false;
+    renderer.shadowMap.needsUpdate = true;
+  }
   picture.render();
 
   if (quality === 'auto' && !document.hidden && auto.update(dt)) {
     picture.setEffects(drawLevel().effects);
+    world.setDensity(drawLevel().grass);
     resize();
   }
   panel.showSharpness(drawLevel().share);

@@ -2,7 +2,8 @@
 // assets/blender/nature.py; here they are planted in many copies.
 
 import * as THREE from 'three';
-import { loadModel, pieces } from '../stations/glb';
+import { loadKinds } from '../stations/glb';
+import { glow, GLOW_PARS, shadows } from './shared';
 import { fbm, rng } from './noise';
 import { facingOutward, PARK_RADIUS, PLACEMENTS } from './layout';
 import { heightAt, pathDistance, SEA_LEVEL } from './world';
@@ -46,67 +47,81 @@ function scatter(count: number, seed: number, o: Rules): Spot[] {
 }
 
 export interface Nature {
-  update: (time: number) => void;
+  update: (time: number, eye: THREE.Vector3) => void;
   /** Share of the grass and flowers to draw (Fast mode uses fewer). */
   setDensity: (share: number) => void;
 }
 
 export function buildNature(scene: THREE.Scene): Nature {
   const time = { value: 0 };
-  const thin: { mesh: THREE.InstancedMesh; all: number }[] = [];
+  const thin: { mesh: THREE.InstancedMesh; all: number; middle: THREE.Vector3 }[] = [];
   let density = 1;
 
   /** Let the top of a plant move with the wind, in slow gusts across the park. */
   const sway = (mat: THREE.MeshStandardMaterial, amount: number) => {
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.uTime = time;
+      sh.uniforms.uGlowPlace = glow.place;
+      sh.uniforms.uGlowLight = glow.light;
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform float uTime;')
+        .replace('#include <common>', `#include <common>\nuniform float uTime; varying vec3 vWarm; ${GLOW_PARS}`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
           #ifdef USE_INSTANCING
           vec3 root = instanceMatrix[3].xyz;
+          vGlowPos = root; // plants near the village catch its light
+          vWarm = warm(0, vec3(0.0, 1.0, 0.0)) + warm(1, vec3(0.0, 1.0, 0.0));
           float gust = sin(uTime * 1.1 + root.x * 0.35 + root.z * 0.22) * 0.6 + sin(uTime * 2.7 + root.x * 1.7 + root.z * 1.1) * 0.4;
           float bend = (0.35 + gust) * ${amount.toFixed(3)} * position.y * position.y;
           transformed.x += bend * instanceMatrix[0].x - bend * 0.5 * instanceMatrix[0].z;
           transformed.z += bend * instanceMatrix[2].x + bend * 0.5 * instanceMatrix[2].z;
           #endif`);
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vWarm;')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vWarm;');
     };
     // each amount needs its own program
     mat.customProgramCacheKey = () => `sway${amount}`;
   };
 
-  loadModel(natureUrl).then((m) => {
+  loadKinds(natureUrl).then((kinds) => {
     const o = new THREE.Object3D(), c = new THREE.Color();
     const plant = (kind: string, spots: Spot[], opt: { shadow?: boolean; sway?: number; tones?: string[]; vary?: number; thin?: boolean } = {}) => {
       const r = rng(kind.length * 77 + spots.length);
-      for (const { geometry, material } of pieces(m.node(kind))) {
-        const mat = material.clone();
+      // squares of the park; whole squares outside the view are skipped
+      const cell = opt.thin ? 7 : 18, squares = new Map<string, number[]>();
+      spots.forEach((p, i) => {
+        const key = `${Math.floor(p.x / cell)},${Math.floor(p.z / cell)}`;
+        if (!squares.has(key)) squares.set(key, []);
+        squares.get(key)!.push(i);
+      });
+      for (const { geometry, material } of kinds(kind)) {
+        const mat = material;
         if (opt.sway) sway(mat, opt.sway);
-        // grass blades are lit like the ground they stand on, from both sides
-        if (opt.thin || material.name.includes('leaf')) mat.side = THREE.DoubleSide;
-        const mesh = new THREE.InstancedMesh(geometry, mat, spots.length);
-        spots.forEach((p, i) => {
-          o.position.set(p.x, p.y, p.z);
-          o.rotation.set(p.tilt ?? 0, p.rot, 0);
-          o.scale.setScalar(p.s);
-          o.updateMatrix();
-          mesh.setMatrixAt(i, o.matrix);
+        const colors = spots.map((p, i) => {
           const v = 1 + (r() - 0.5) * (opt.vary ?? 0.24);
           if (material.name === 'petal' && opt.tones) c.set(opt.tones[i % opt.tones.length]);
           else if (kind.startsWith('grass')) {
             const g = fbm(p.x * 0.7, p.z * 0.7, 2); // follows the ground's light and dark patches
             c.setRGB(0.82 + 0.75 * g, 0.88 + 0.45 * g, 0.75 + 0.3 * g).multiplyScalar(v);
           } else c.setRGB(v * (1 + (r() - 0.5) * 0.12), v, v * 0.97);
-          mesh.setColorAt(i, c);
+          return c.clone();
         });
-        mesh.castShadow = opt.shadow ?? true;
-        mesh.receiveShadow = true;
-        mesh.computeBoundingSphere();
-        scene.add(mesh);
-        mesh.userData.noShading = opt.thin;
-        if (opt.thin) {
-          mesh.count = Math.round(spots.length * density);
-          thin.push({ mesh, all: spots.length });
+        for (const list of squares.values()) {
+          const mesh = new THREE.InstancedMesh(geometry, mat, list.length);
+          list.forEach((at, i) => {
+            const p = spots[at];
+            o.position.set(p.x, p.y, p.z);
+            o.rotation.set(p.tilt ?? 0, p.rot, 0);
+            o.scale.setScalar(p.s);
+            o.updateMatrix();
+            mesh.setMatrixAt(i, o.matrix);
+            mesh.setColorAt(i, colors[at]);
+          });
+          mesh.castShadow = opt.shadow ?? true;
+          mesh.receiveShadow = true;
+          mesh.computeBoundingSphere();
+          scene.add(mesh);
+          if (opt.thin) thin.push({ mesh, all: list.length, middle: mesh.boundingSphere!.center });
         }
       }
     };
@@ -132,13 +147,18 @@ export function buildNature(scene: THREE.Scene): Nature {
     plant('lupin', scatter(95, 61, { from: 4, to: 21, path: 1.3, station: 0.5, line: 0.9, size: [0.75, 1.25], keep: meadow }),
       { shadow: false, sway: 0.16, thin: true, tones: ['#7d63c6', '#8f78d6', '#d678ae', '#6a58c0', '#f0e6f4'] });
     plant('daisy', scatter(260, 71, { from: 2, to: 18, path: 1.05, station: 0.15, line: 0.65, keep: (x, z) => fbm(x * 0.4, z * 0.4 + 5, 2) > 0.48 }), { shadow: false, sway: 0.9, thin: true });
+    shadows.dirty = true;
   }).catch((e) => console.error('Could not load the plants', e));
 
   return {
-    update: (t) => { time.value = t; },
-    setDensity: (share) => {
-      density = share;
-      for (const { mesh, all } of thin) mesh.count = Math.round(all * share);
+    update: (t, eye) => {
+      time.value = t;
+      // far away the blades are smaller than a pixel: fewer are enough
+      for (const { mesh, all, middle } of thin) {
+        const d = Math.hypot(middle.x - eye.x, middle.z - eye.z);
+        mesh.count = Math.ceil(all * density * (1 - 0.65 * THREE.MathUtils.smoothstep(d, 8, 22)));
+      }
     },
+    setDensity: (share) => { density = share; },
   };
 }

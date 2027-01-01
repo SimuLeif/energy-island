@@ -7,7 +7,7 @@ import { fbm, rng } from './noise';
 import { PARK_RADIUS, PATHS } from './layout';
 import { buildLife } from './life';
 import { buildNature } from './nature';
-import { daylight } from './smoke';
+import { daylight, glow, GLOW_PARS, NOISE_PARS, noiseMap, shadows } from './shared';
 import type { Light } from '../missions/types';
 
 /** Low afternoon sun from the south-east, behind you as you enter the park. */
@@ -53,30 +53,35 @@ export function heightAt(x: number, z: number): number {
 /** Fine structure drawn by the graphics card: grass flecks, gravel and ragged path edges. */
 function addGroundDetail(mat: THREE.MeshStandardMaterial): void {
   mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uNoise = noiseMap;
+    sh.uniforms.uGlowPlace = glow.place;
+    sh.uniforms.uGlowLight = glow.light;
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vGround;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = position;');
+      .replace('#include <common>', '#include <common>\nvarying vec3 vGround; varying vec3 vGlowPos;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = position; vGlowPos = position;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 vGround;
-        float gHash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 45758.5453); }
-        float gNoise(vec2 p) {
-          vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-          return mix(mix(gHash(i), gHash(i + vec2(1, 0)), f.x), mix(gHash(i + vec2(0, 1)), gHash(i + vec2(1, 1)), f.x), f.y);
-        }`)
+        ${NOISE_PARS}
+        ${GLOW_PARS}`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        totalEmissiveRadiance += diffuseColor.rgb * (warm(0, vec3(0.0, 1.0, 0.0)) + warm(1, vec3(0.0, 1.0, 0.0)));`)
       .replace('#include <color_fragment>', `
         vec2 gp = vGround.xz;
         float near = 1.0 - smoothstep(6.0, 24.0, length(vViewPosition)); // fades out before it can shimmer
-        float big = gNoise(gp * 0.7) * 0.6 + gNoise(gp * 2.3) * 0.4;
-        float mid = gNoise(gp * 7.0), fine = gNoise(gp * 34.0), grit = gNoise(gp * 85.0);
+        float big = noise(gp * 0.7) * 0.6 + noise(gp * 2.3) * 0.4;
+        float mid = noise(gp * 7.0), fine = 0.5, grit = 0.5, blades = 0.42, stones = 0.0;
         // crisp detail at your feet: thin blades in two directions, and small stones.
         // Each pattern fades out before it gets finer than a pixel.
         float px = max(length(dFdx(gp)), length(dFdy(gp)));
         float crisp = 1.0 - smoothstep(0.0025, 0.009, px);
-        vec2 bend = vec2(gNoise(gp * 5.0), gNoise(gp * 5.0 + 9.0)) * 0.12;
-        float blades = max(gNoise((gp + bend) * vec2(260.0, 48.0)), gNoise((gp.yx + bend + 3.7) * vec2(230.0, 52.0)));
-        blades = smoothstep(0.42, 0.92, blades);
-        float stones = smoothstep(0.50, 0.66, gNoise(gp * 150.0)) - smoothstep(0.55, 0.75, gNoise(gp * 150.0 + 0.45));
+        if (near > 0.0) { fine = noise(gp * 34.0); grit = noise(gp * 85.0); }
+        if (crisp > 0.0) {
+          vec2 bend = vec2(noise(gp * 5.0), noise(gp * 5.0 + 9.0)) * 0.12;
+          blades = max(noise((gp + bend) * vec2(260.0, 48.0)), noise((gp.yx + bend + 3.7) * vec2(230.0, 52.0)));
+          blades = smoothstep(0.42, 0.92, blades);
+          stones = smoothstep(0.50, 0.66, noise(gp * 150.0)) - smoothstep(0.55, 0.75, noise(gp * 150.0 + 0.45));
+        }
         // how much path there is here: paths are redder than grass
         float path = clamp((vColor.r - vColor.g) * 5.5 + 0.55, 0.0, 1.0);
         float edge = smoothstep(0.38, 0.62, path + (mid - 0.5) * 0.5 + (fine - 0.5) * 0.35 * near);
@@ -116,6 +121,7 @@ function buildTerrain(): THREE.Mesh {
   addGroundDetail(mat);
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
+  mesh.renderOrder = 5; // after the models: covered ground costs nothing
   return mesh;
 }
 
@@ -148,6 +154,7 @@ function buildSea(): { mesh: THREE.Mesh; mat: THREE.ShaderMaterial; update: (t: 
       uTop: { value: new THREE.Color('#3f83cf') },
       uLight: { value: 1 },
       uHeight: { value: heightMap(MAP) },
+      uNoise: noiseMap,
     },
     vertexShader: /* glsl */ `
       varying vec3 vWorld;
@@ -159,11 +166,7 @@ function buildSea(): { mesh: THREE.Mesh; mat: THREE.ShaderMaterial; update: (t: 
     fragmentShader: /* glsl */ `
       uniform float uTime, uLight; uniform vec3 uSun, uSunColor, uDeep, uShallow, uSky, uTop; uniform sampler2D uHeight;
       varying vec3 vWorld;
-      float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-      float noise(vec2 p) {
-        vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-        return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
-      }
+      ${NOISE_PARS}
       // slope of one wave train
       vec2 wave(vec2 p, float angle, float length_, float speed, float steep) {
         vec2 d = vec2(cos(angle), sin(angle));
@@ -212,7 +215,7 @@ function buildSea(): { mesh: THREE.Mesh; mat: THREE.ShaderMaterial; update: (t: 
   });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.y = SEA_LEVEL;
-  mesh.userData.noShading = true;
+  mesh.renderOrder = 8; // after the land, so hidden water costs nothing
   return { mesh, mat, update: (t) => (mat.uniforms.uTime.value = t) };
 }
 
@@ -265,7 +268,6 @@ function buildIslands(): THREE.Group {
   const woods = new THREE.InstancedMesh(pine, new THREE.MeshStandardMaterial({ color: '#3f6a48', roughness: 1 }), trees.length);
   trees.forEach((t, i) => woods.setMatrixAt(i, t));
   woods.frustumCulled = false;
-  g.traverse((o) => { o.userData.noShading = true; });
   g.add(woods);
   return g;
 }
@@ -299,17 +301,14 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): W
       uGlow: { value: 1 },
       uCloud: { value: new THREE.Color('#ffffff') },
       uStars: { value: 0 },
+      uNoise: noiseMap,
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
       void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: /* glsl */ `
       uniform vec3 uTop, uHorizon, uSun, uCloud; uniform float uGlow, uStars; varying vec3 vDir;
-      float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-      float noise(vec2 p) {
-        vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-        return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
-      }
+      ${NOISE_PARS}
       float fbm(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { s += a * noise(p); p = p * 2.03 + 7.1; a *= 0.5; } return s; }
       void main() {
         vec3 dir = normalize(vDir);
@@ -318,11 +317,11 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): W
         float s = max(dot(dir, uSun), 0.0);
         // fair-weather clouds on a flat layer, lit from the sun's side
         vec2 p = dir.xz / (h + 0.12) * 1.15;
-        float c = smoothstep(0.50, 0.74, fbm(p));
-        float shade = smoothstep(0.0, 0.35, fbm(p) - fbm(p + uSun.xz * 0.22) + 0.16);
+        float puff = fbm(p), c = smoothstep(0.50, 0.74, puff);
+        float shade = smoothstep(0.0, 0.35, puff - fbm(p + uSun.xz * 0.22) + 0.16);
         vec3 cloud = mix(vec3(0.70, 0.77, 0.87), vec3(1.0, 0.985, 0.95), shade) * uCloud;
         vec2 sp = dir.xz / (h + 0.3) * 90.0; // a few stars in the evening
-        float star = step(0.985, hash(floor(sp))) * smoothstep(0.32, 0.0, length(fract(sp) - 0.5));
+        float star = step(0.985, noise(floor(sp))) * smoothstep(0.32, 0.0, length(fract(sp) - 0.5));
         col += star * uStars * smoothstep(0.1, 0.4, h);
         col = mix(col, cloud, c * 0.88 * smoothstep(0.03, 0.22, h));
         col += vec3(1.0, 0.86, 0.6) * (pow(s, 900.0) * 6.0 + pow(s, 8.0) * 0.16) * uGlow;
@@ -331,7 +330,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): W
       }`,
   });
   const sky = new THREE.Mesh(new THREE.SphereGeometry(2500, 32, 16), skyMat);
-  sky.renderOrder = -1;
+  sky.renderOrder = 10; // last, so only the sky you really see is drawn
   scene.add(sky);
 
   // Image-based light from the same sky, for soft natural shading.
@@ -368,12 +367,16 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): W
 
   let target = LIGHTS.day as (typeof LIGHTS)[Light];
   let last = 0;
-  const dir = SUN_DIR.clone(), c = new THREE.Color();
+  const dir = SUN_DIR.clone(), shadowDir = new THREE.Vector3(), c = new THREE.Color();
   const blend = (k: number) => {
     const sky = skyMat.uniforms, water = sea.mat.uniforms;
     const num = (a: number, b: number) => a + (b - a) * k;
     dir.lerp(target.dir, k).normalize();
     sun.position.copy(dir).multiplyScalar(40);
+    if (dir.angleTo(shadowDir) > 0.004) {
+      shadowDir.copy(dir);
+      shadows.dirty = true;
+    }
     sky.uSun.value.copy(dir);
     water.uSun.value.copy(dir);
     sun.color.lerp(c.set(target.sun), k);
@@ -400,10 +403,10 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): W
       target = LIGHTS[light];
       if (atOnce) blend(1);
     },
-    update: (time) => {
+    update: (time, camera) => {
       const dt = Math.max(0, time - last);
       sea.update(time);
-      nature.update(time);
+      nature.update(time, camera.position);
       life(time, dt);
       blend(Math.min(1, dt * 0.6));
       last = time;

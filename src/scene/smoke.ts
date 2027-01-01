@@ -2,8 +2,7 @@
 
 import * as THREE from 'three';
 
-/** How bright the surroundings are (1 = day); smoke has no light of its own. */
-export const daylight = { value: 1 };
+import { daylight } from './shared';
 
 let puffTexture: THREE.Texture | null = null;
 function texture(): THREE.Texture {

@@ -8,8 +8,10 @@
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MAT } from '../scene/materials';
-import { drawGauge } from '../gridpanel/gauge';
+import { drawGauge, Needle } from '../gridpanel/gauge';
+import { mergeParts } from './glb';
 import { NEEDLE_OK_HZ } from '../missions/runner';
 import type { Look } from '../missions/types';
 
@@ -49,6 +51,7 @@ export class CanvasDisplay {
   ctx: CanvasRenderingContext2D;
   texture: THREE.CanvasTexture;
   private last = '';
+  private drawnAt = -1e9;
   /** w and h are the layout size; it is drawn at double resolution to stay crisp. */
   constructor(private w: number, private h: number) {
     this.canvas.width = w * 2;
@@ -59,10 +62,13 @@ export class CanvasDisplay {
     this.texture.colorSpace = THREE.SRGBColorSpace;
     this.texture.anisotropy = 8;
   }
-  /** Redraw only when the key changes. */
+  /** Redraw only when the key changes, and at most a few times a second: every
+   *  redraw has to be sent to the graphics card. */
   draw(key: string, fn: (g: CanvasRenderingContext2D, w: number, h: number) => void) {
-    if (key === this.last) return;
+    const now = performance.now();
+    if (key === this.last || now - this.drawnAt < 160) return;
     this.last = key;
+    this.drawnAt = now;
     fn(this.ctx, this.w, this.h);
     this.texture.needsUpdate = true;
   }
@@ -82,6 +88,7 @@ export interface Base {
 
 export function buildBase(name: string): Base {
   const group = new THREE.Group();
+  const body: THREE.Mesh[] = []; // everything that never changes, merged at the end
   const panelBottom = PANEL.height - Math.sin(PANEL.tilt) * PANEL.depth / 2;
 
   // Two posts with small concrete feet.
@@ -91,6 +98,7 @@ export function buildBase(name: string): Base {
     const foot = rounded(0.2, 0.06, 0.2, 0.02, MAT.concrete);
     foot.position.set(x, 0.03, -0.02);
     group.add(post, foot);
+    body.push(post, foot);
   }
 
   // Name plate between the posts, facing the player.
@@ -107,6 +115,7 @@ export function buildBase(name: string): Base {
   const plateBoard = rounded(0.98, 0.2, 0.03, 0.01, MAT.offWhite);
   plateBoard.position.set(0, panelBottom - 0.2, -0.02);
   group.add(plateBoard);
+  body.push(plateBoard);
   const plateMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.17),
     new THREE.MeshStandardMaterial({ map: plate.texture, roughness: 0.9 }));
   plateMesh.position.set(0, panelBottom - 0.2, 0.0);
@@ -119,6 +128,7 @@ export function buildBase(name: string): Base {
   group.add(panel);
   const top = rounded(PANEL.width, 0.04, PANEL.depth, 0.015, MAT.controlPanel);
   panel.add(top);
+  body.push(top);
 
   // MW display on the right side of the panel.
   const display = new CanvasDisplay(512, 200);
@@ -131,36 +141,58 @@ export function buildBase(name: string): Base {
 
   // Small analog frequency meter on an arm above the left post, like the
   // meters next to the stations on the physical table model.
-  const meter = new CanvasDisplay(256, 256);
-  const MX = -0.45, MY = PANEL.height + 0.42;
+  const MX = -0.45, MY = PANEL.height + 0.42, R = 0.13;
   const arm = rounded(0.05, MY - panelBottom, 0.05, 0.01, MAT.darkSteel);
   arm.position.set(MX, panelBottom + (MY - panelBottom) / 2, -0.12);
   group.add(arm);
   const housing = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.06, 32).rotateX(Math.PI / 2), MAT.controlPanel);
   housing.position.set(MX, MY, -0.12);
   housing.rotation.x = -0.15;
-  housing.castShadow = true;
   group.add(housing);
-  const face = new THREE.Mesh(new THREE.CircleGeometry(0.13, 40),
-    new THREE.MeshBasicMaterial({ map: meter.texture, toneMapped: false }));
+  body.push(arm, housing);
+  const face = new THREE.Mesh(new THREE.CircleGeometry(R, 40), dialMaterial('mw'));
   face.position.set(MX, MY, -0.12);
   face.rotation.x = -0.15;
   face.translateZ(0.032);
   group.add(face);
+  const needles: Record<Look, Needle> = { mw: new Needle(R * 0.84, 47, 53, 50, 0.055), lamps: new Needle(R * 0.89, 47.6, 52.4, 50, 0.07) };
+  for (const n of Object.values(needles)) {
+    n.mesh.position.z = 0.003;
+    face.add(n.mesh);
+  }
+  mergeParts(group, body);
+
   let hzShown = 50;
   let look: Look = 'mw';
-  const updateMeter = (hz: number, dt: number) => {
-    hzShown += (hz - hzShown) * Math.min(1, dt * 6);
-    meter.draw(look + hzShown.toFixed(2), (g, W, H) => {
+  const setLook = (l: Look) => {
+    look = l;
+    face.material = dialMaterial(l);
+    needles.mw.mesh.visible = l === 'mw';
+    needles.lamps.mesh.visible = l === 'lamps';
+  };
+  setLook('mw');
+  return {
+    group, panel, display, setLook,
+    updateMeter: (hz, dt) => {
+      hzShown += (hz - hzShown) * Math.min(1, dt * 6);
+      needles[look].set(hzShown);
+    },
+  };
+}
+
+/** The dial behind the needle: drawn once per look and shared by all eight signs. */
+const dials: Partial<Record<Look, THREE.MeshBasicMaterial>> = {};
+function dialMaterial(look: Look): THREE.MeshBasicMaterial {
+  return dials[look] ??= (() => {
+    const d = new CanvasDisplay(256, 256);
+    d.draw(look, (g, W, H) => {
       g.fillStyle = '#3b4652';
       g.fillRect(0, 0, W, H);
-      if (look === 'lamps') drawGauge(g, { cx: W / 2, cy: H / 2, r: 114, value: hzShown, min: 47.6, max: 52.4, nominal: 50, unit: '', okBand: NEEDLE_OK_HZ, simple: true, k: 0.8 });
-      else drawGauge(g, { cx: W / 2, cy: H / 2, r: 108, value: hzShown, min: 47, max: 53, nominal: 50, unit: 'Hz', okBand: 0.1, k: 0.7 });
+      if (look === 'lamps') drawGauge(g, { cx: W / 2, cy: H / 2, r: 114, min: 47.6, max: 52.4, nominal: 50, unit: '', okBand: NEEDLE_OK_HZ, simple: true, k: 0.8 });
+      else drawGauge(g, { cx: W / 2, cy: H / 2, r: 108, min: 47, max: 53, nominal: 50, unit: 'Hz', okBand: 0.1, k: 0.7 });
     });
-  };
-  updateMeter(50, 1);
-
-  return { group, panel, display, updateMeter, setLook: (l) => (look = l) };
+    return new THREE.MeshBasicMaterial({ map: d.texture, toneMapped: false });
+  })();
 }
 
 /** Slider track and handle on a base's panel. Returns a setter for the value 0..1. */
@@ -173,14 +205,13 @@ export function buildSlider(base: Base, stationId: string, zeroFrac = 0) {
   track.userData.interact = { stationId, role: 'track' } satisfies Interactable;
   parts.add(track);
 
-  // Tick marks every 10 % (thin light lines).
-  for (let i = 0; i <= 10; i++) {
+  // Tick marks every 10 % (thin light lines), as one piece.
+  const ticks = mergeGeometries(Array.from({ length: 11 }, (_, i) => {
     const isZero = zeroFrac > 0 && Math.abs(i / 10 - zeroFrac) < 1e-6;
-    const tick = new THREE.Mesh(new THREE.BoxGeometry(isZero ? 0.012 : 0.005, 0.002, isZero ? 0.07 : i % 5 === 0 ? 0.05 : 0.03),
-      new THREE.MeshBasicMaterial({ color: isZero ? '#ffffff' : '#aeb8c2' }));
-    tick.position.set(TRACK.x0 + (len * i) / 10, 0.022, -0.07);
-    parts.add(tick);
-  }
+    return new THREE.BoxGeometry(isZero ? 0.012 : 0.005, 0.002, isZero ? 0.07 : i % 5 === 0 ? 0.05 : 0.03)
+      .translate(TRACK.x0 + (len * i) / 10, 0.022, -0.07);
+  }))!;
+  parts.add(new THREE.Mesh(ticks, new THREE.MeshBasicMaterial({ color: '#c3ccd5' })));
 
   // Lit fill along the track (LED-like), shows the set point.
   const fill = new THREE.Mesh(new THREE.BoxGeometry(1, 0.004, 0.022),
@@ -192,7 +223,6 @@ export function buildSlider(base: Base, stationId: string, zeroFrac = 0) {
   handleMat.emissive = new THREE.Color('#5aa8ff');
   handleMat.emissiveIntensity = 0;
   const handle = new THREE.Mesh(new RoundedBoxGeometry(0.07, 0.07, 0.13, 3, 0.02), handleMat);
-  handle.castShadow = true;
   handle.position.set(TRACK.x0, 0.06, 0.02);
   handle.userData.interact = { stationId, role: 'handle' } satisfies Interactable;
   parts.add(handle);
@@ -236,14 +266,11 @@ export function drawReadout(
   g.textBaseline = 'alphabetic';
   g.textAlign = 'right';
   g.font = '800 100px "Segoe UI", Roboto, Arial, sans-serif';
-  g.shadowColor = mainColor;
-  g.shadowBlur = 5;
   g.fillStyle = mainColor;
   g.fillText(main, W - 120, sub ? 112 : 132);
   g.font = '700 46px system-ui, sans-serif';
   g.fillText(unit, W - 22, sub ? 112 : 132);
   if (sub) {
-    g.shadowColor = subColor;
     g.fillStyle = subColor;
     g.font = '700 40px system-ui, sans-serif';
     g.textAlign = 'center';
@@ -254,7 +281,6 @@ export function drawReadout(
     g.fillText(sub, 0, 0);
     g.restore();
   }
-  g.shadowBlur = 0;
 }
 
 /** Ten lamps in a row, like on the physical table model: how hard the station works. */
@@ -306,7 +332,6 @@ export function buildTurbineButtons(base: Base, count: number) {
     mat.emissive = new THREE.Color('#5aa8ff');
     const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.066, 0.04, 32), mat);
     cap.position.set(x, 0.045, 0.03);
-    cap.castShadow = true;
     const label = new CanvasDisplay(96, 96);
     label.draw('n', (g, W, H) => {
       g.fillStyle = '#2f7de1';

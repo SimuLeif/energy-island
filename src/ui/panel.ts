@@ -24,6 +24,8 @@ export class GamePanel {
   private level!: Level;
   private stepKey = '';
   private shown = -1;
+  private gridAt = 0;
+  private held = '';
 
   constructor(private levels: Level[], cb: PanelCallbacks, private quality: Quality) {
     this.el.innerHTML = `
@@ -88,7 +90,12 @@ export class GamePanel {
 
   update(s: GridState, runner: LevelRunner): void {
     this.updateSteps(runner);
-    if (this.level.look === 'mw') this.updateGrid(s);
+    // numbers that change faster than this cannot be read anyway
+    const now = performance.now();
+    if (this.level.look === 'mw' && now - this.gridAt > 200) {
+      this.gridAt = now;
+      this.updateGrid(s);
+    }
   }
 
   private updateSteps(r: LevelRunner): void {
@@ -97,6 +104,7 @@ export class GamePanel {
     const key = [r.index, r.phase, !!fb].join();
     if (key !== this.stepKey) {
       this.stepKey = key;
+      this.held = '';
       // Only finished steps and the current one: what comes next is a surprise.
       const visible = this.level.steps.slice(0, r.index + (playing ? 1 : 0));
       $<HTMLElement>('.goals', this.el).innerHTML = visible.map((g, i) => {
@@ -111,7 +119,9 @@ export class GamePanel {
       }
     }
     if (!playing) return;
-    const share = `${Math.min(1, r.held / step.holdSeconds) * 100}%`;
+    const share = `${Math.round(Math.min(1, r.held / step.holdSeconds) * 200) / 2}%`;
+    if (share === this.held) return;
+    this.held = share;
     for (const bar of [this.el.querySelector('.goal.active .hold > div'), this.banner.querySelector('.hold > div')]) {
       if (bar) (bar as HTMLElement).style.width = share;
     }
